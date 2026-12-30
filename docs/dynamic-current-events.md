@@ -29,11 +29,11 @@ HTTP appends `/chat/completions` and requests `messages`, `model`, `max_tokens` 
 - `npm run newsroom -- stage` also merges safe additions into `packages/shared/src/questions/current-events.json`. This directly edits that file. Prefer the isolated cron wrapper below.
 - `npm run test:newsroom` runs offline fixtures.
 
-The desk searches a seven-day RSS index. An assignment agent chooses major public developments; a reporting agent selects coverage for the same event. The gate requires five outlets, three estimated origins, two mainstream publishers, two audience segments and a reach score of at least 70. Matching credits, copy and bylines are heuristics, not proof of independence. A writer asks about the central headline. A blind reviewer must solve it and cite excerpts from two sources. A final editor reviews the answer and explanation. These calls use the same local model and excerpts, not independent human fact checks. Set `NEWS_MAX_CALLS` from 5 to 60; the default 17 allows up to five new investigations plus assignment and final review per run. Model requests time out after five minutes each.
+The desk searches a seven-day RSS index. An assignment agent chooses major public developments; a reporting agent selects coverage for the same event. The gate requires five outlets, three estimated origins, two mainstream publishers, two audience segments and a reach score of at least 70. Matching credits, copy and bylines are heuristics, not proof of independence. A writer asks about the central headline. A blind reviewer must solve it and cite excerpts from two sources. A final editor reviews the answer and explanation. These calls use the same local model and excerpts, not independent human fact checks. Set `NEWS_MAX_CALLS` from 5 to 60; the default 17 allows up to five new investigations plus assignment and final review per run. Model requests time out after five minutes each. One malformed assignment may be retried. The researcher suggests exact answer phrases; only phrases present in the selected reports are forwarded. A correctable format, source or option failure can get one rewrite if the budget still covers blind verification and the final editor. Editorial vetoes are never retried. Reviewers can cite indexed passages rather than retyping quotes. Rolling items are discarded if their cited text disappears.
 
 ## Schedule and publish
 
-Keep a **single publisher** for the target branch. Disable old schedules such as `refresh-current-events-local.sh` on any other machines. The previous hosted drafting workflow is removed. Nothing runs automatically just because this code is cloned.
+Keep a **single publisher** for the target branch. Disable old schedules on any other machines. `refresh-current-events-local.sh` now exits without changes unless `TRIVIA_JAM_LEGACY_PUBLISH=1` is explicitly set; do not opt in alongside the new worker. The previous hosted drafting workflow is removed. Nothing runs automatically just because this code is cloned.
 
 Create a private launcher that exports the settings above, sets a cron-compatible PATH, changes to the dedicated clone, and runs `bash scripts/newsroom-cron.sh`. The wrapper fetches `origin/main` by default (`NEWS_BRANCH` overrides `main`), uses a detached temporary worktree, and never switches or resets your checkout. Only trusted branches should run: cron executes the branch's npm scripts as your user. Keep the dedicated clone up to date for changes to the wrapper itself.
 
@@ -47,6 +47,20 @@ CRON_TZ=UTC
 Runs are serialized. Rolling history and unpublished candidates persist under `.newsroom/`; do not commit those files. New questions pass the existing subject, option, source, answer rotation, deduplication and blocklist checks. The merge retains unexpired non-blocked questions, excludes reused source URLs, and requires at least three total questions. If no safe additions are available, nothing is committed. Expired items are removed with the next accepted update; the server independently excludes expired questions. New entries expire 21 days after their source publication. A first edition can accumulate across runs.
 
 Only the question JSON is committed. A normal non-force Git push triggers existing CI, Pages and Render deployment on main; Render serves the pack copied into shared build output. Concurrent branch movement fails the push instead of overriding someone else's work. Review local logs and Git history for failures. To roll back, disable cron and revert the question commit. No API key is needed for deployment by the worker.
+
+## Verification and alerts
+
+The publishing wrapper sets `NEWS_CHECK_STAGED_PACK=1` for the test suite. The extra Socket.IO check compares the staged JSON with the loaded pack, requires at least three playable questions, joins a player and starts a Current Events-only game. A player must actually receive a question without the answer key. Normal CI can still run when the historical bank is empty or expired.
+
+The wrapper records `.newsroom/status.json` after a worktree run: outcome, last discovery, inference and successful Git push, busy counts, failures and editorial totals. Adapter exit 75 means busy; no fallback is attempted. `lastPublication` means Git accepted the push, not that Render loaded it. Inspect the private editorial log for individual rejections and targeted corrections. Failures before worktree setup are visible only in the launcher's logs.
+
+`GET /health/current-events` returns only `playable`, `expiringWithinThreeDays` and `packVersion` (a SHA-256 fingerprint of the loaded JSON). It applies the same exclusions as the game. To verify a deployment from a clean checkout of the intended main revision:
+
+```bash
+NEWS_SERVER_URL=https://your-game-server.example node packages/newsroom/monitor.mjs verify
+```
+
+The **Current Events freshness** workflow independently checks main's CI/Pages run and the live server every six hours at 02:47, 08:47, 14:47 and 20:47 UTC. Run it manually after the initial deployment. It fails if the deployed fingerprint differs, fewer than three playable questions will remain in three days, or nothing was generated in 72 hours. Enable GitHub Actions failure notifications for the scheduled workflow; this check still runs if the local worker is offline. It is not a prerequisite of the deployment it observes. Forks must set the `NEWS_SERVER_URL` repository variable to opt in.
 
 ## Reports and moderation
 

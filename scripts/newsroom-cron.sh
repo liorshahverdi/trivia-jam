@@ -52,7 +52,7 @@ if [[ $result != 0 ]]; then exit "$result"; fi
 pack=packages/shared/src/questions/current-events.json
 if git diff --quiet -- "$pack"; then outcome=unchanged; echo 'No publishable change'; exit 0; fi
 npm run build
-npm test
+NEWS_CHECK_STAGED_PACK=1 npm test
 [[ $(git diff --name-only) == "$pack" ]] || { echo 'Unexpected tracked changes' >&2; exit 1; }
 git diff --check -- "$pack"
 if [[ ${NEWS_PUBLISH:-0} != 1 ]]; then

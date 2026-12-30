@@ -55,6 +55,29 @@ test('preview enforces unique stories and independent detail evidence', async ()
   item.coverage[0].supportsDetail = false;
   assert.throws(() => previewSchema.parse([item]));
 });
+test('blind reviewer can select exact indexed excerpts without transcribing them', async () => {
+  const solve = (passages) =>
+    candidate(
+      cluster,
+      async (_, data) => {
+        if (!data.draft) return draft;
+        assert.equal(data.articles[0].passages[0], items[0].title);
+        return {
+          answer: 0,
+          detail: passages.map((passage, index) => ({ index, passage })),
+          reason: 'Supported',
+        };
+      },
+      now,
+    );
+  const item = await solve([0, 0]);
+  assert.deepEqual(
+    item.reviewEvidence,
+    [0, 1].map((index) => ({ index, evidence: items[index].title })),
+  );
+  await assert.rejects(solve([0, 999]), /missing evidence/);
+});
+
 test('reject invented citations, recycled events and repeat citations', async () => {
   const bad = async (detail) =>
     candidate(cluster, async (_, data) => (data.draft ? { answer: 0, detail, reason: 'ok' } : draft), now);

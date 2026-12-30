@@ -12,6 +12,10 @@ import {
   type ServerToClientEvents,
 } from '@trivia-jam/shared';
 import { setupSocketHandlers } from './handler';
+import { stopGame } from './gameLoop';
+import { currentEventsHealth } from '../game/QuestionPicker';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { clearAllRooms, getRoom } from './roomManager';
 
 type Client = ClientSocket<ServerToClientEvents, ClientToServerEvents>;
@@ -121,6 +125,32 @@ describe('socket handler', () => {
     await tick();
     expect(getRoom(code)?.mode).toBe('teams');
   });
+
+  // Only the publisher promises a nonempty pack. Ordinary CI must also work on an expired checkout.
+  it.runIf(process.env.NEWS_CHECK_STAGED_PACK === '1')('serves the staged Current Events bank in a real room', async () => {
+    const bank = JSON.parse(readFileSync(new URL('../../../shared/src/questions/current-events.json', import.meta.url), 'utf8'));
+    const health = currentEventsHealth();
+    expect(health.packVersion).toBe(createHash('sha256').update(JSON.stringify(bank)).digest('hex'));
+    expect(health.playable).toBeGreaterThanOrEqual(3);
+    const host = await client();
+    const player = await client();
+    const { code } = await createRoom(host);
+    try {
+      const joined = await joinRoom(player, code, 'Reader');
+      expect(joined).not.toHaveProperty('error');
+      const first = new Promise<unknown>((resolve, reject) => {
+        player.once(ServerEvents.GAME_QUESTION, resolve);
+        player.once(ServerEvents.ROOM_ERROR, ({ message }) => reject(new Error(message)));
+      });
+      host.emit(ClientEvents.GAME_SELECT_CATEGORIES, { categories: ['current-events'] });
+      host.emit(ClientEvents.GAME_START);
+      const payload = await first;
+      expect(payload).toMatchObject({ question: { category: 'current-events' }, index: 0 });
+      expect(payload).not.toHaveProperty('question.correctIndex');
+    } finally {
+      stopGame(code);
+    }
+  }, 12000);
 
   it('shares start-game blockers with the whole room', async () => {
     const host = await client();
