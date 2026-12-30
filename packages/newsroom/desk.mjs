@@ -3,7 +3,7 @@ import { candidate, instructions } from './editor.mjs';
 import { assess } from './scout.mjs';
 import { previewSchema } from './schema.mjs';
 
-const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Avoid redundant events, gossip and niche updates. Investigate promising three- and four-outlet leads too: search may find additional outlets. Fill capacity when enough suitable leads exist. Avoid violence, tragedies and volatile political disputes that fail the game safety filters. Pick up to capacity from leads. For each, issue a short search query with distinctive names and event keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
+const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Avoid redundant events, gossip and niche updates. Investigate promising three- and four-outlet leads too: search may find additional outlets. Fill capacity when enough suitable leads exist. Avoid violence, tragedies and volatile political disputes that fail the game safety filters. Pick up to capacity from leads. For each, issue a search query of 3 to 5 distinctive keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
 const research = `You are the reporting desk. Read the search results. Return only the zero-based indices of reports about the SAME specific development as the lead, with one report per outlet. Exclude unrelated events, speculation, conflicting facts, corrections superseding the story and syndicated duplicates. Identify the central change independently reported by multiple sources, not a side detail. Return {"sources":[0,1,2,3,4],"development":"what changed"} or reject.`;
 const chief = `As final editor, select a varied, news-first weekly edition. Verify question, answer AND explanation against the supporting excerpts. Reject anything unsupported, misleading, stale, insensitive or ambiguous. Require direct recall of the main development rather than jokes, nicknames, incidental numbers or background trivia. Keep humor in the reveal only when appropriate. Avoid duplicate events and heavy repetition of people. Prefer major US and international news over sports and entertainment. Return {"keep":[zero-based indices in priority order]} with at most 15 entries; never pad. Empty is allowed.`;
 const index = z.number().int().nonnegative();
@@ -74,9 +74,18 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
   let calls = 0;
   const call = async (role, task, data) => {
     if (calls >= limit) throw new Error('Editorial budget exhausted');
-    calls++;
-    trace.push({ role, call: calls });
-    const result = await ask(`${instructions} ${task}`, data);
+    const request = (prompt) => {
+      trace.push({ role, call: ++calls });
+      return ask(`${instructions} ${prompt}`, data);
+    };
+    let result;
+    try {
+      result = await request(task);
+    } catch (error) {
+      // Retry syntax only, never a veto or transport error. Reserve a full story and final review.
+      if (role !== 'assign' || error.message !== 'Malformed model response' || limit - calls < 5) throw error;
+      result = await request(`${task} Previous output was invalid JSON. Use at most three assignments.`);
+    }
     if (!result.reject) return result;
     const reason = String(result.reject).slice(0, 250);
     if (role !== 'assign' && role !== 'chief') throw new Error(reason);

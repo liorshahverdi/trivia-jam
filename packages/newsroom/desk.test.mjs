@@ -103,6 +103,21 @@ test('editorial vetoes are recorded and never produce a publishable batch', asyn
   }
 });
 
+test('one malformed assignment can retry inside the budget, never an editorial veto', async () => {
+  const replies = [...responses];
+  let attempts = 0;
+  const ask = async () => {
+    if (++attempts === 1) throw new Error('Malformed model response');
+    return replies.shift();
+  };
+  const result = await run([], { limit: 6, ask });
+  assert.equal(result.calls, 6);
+  assert.equal(result.pack.length, 1);
+  attempts = 0;
+  await assert.rejects(run([], { limit: 5, ask }), /Malformed model/);
+  assert.equal(attempts, 1);
+});
+
 test('desk skips known stories and reserves the final editorial call', async () => {
   const { pack } = await run([...responses]);
   const next = await run([{ keep: [0] }], { prior: pack });
