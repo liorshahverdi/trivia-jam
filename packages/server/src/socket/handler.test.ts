@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import { io as connect, type Socket as ClientSocket } from 'socket.io-client';
 import {
   ClientEvents,
+  MIN_QUESTIONS_PER_CATEGORY,
   ServerEvents,
   type ClientToServerEvents,
   type CreateRoomResponse,
@@ -131,7 +132,7 @@ describe('socket handler', () => {
     const bank = JSON.parse(readFileSync(new URL('../../../shared/src/questions/current-events.json', import.meta.url), 'utf8'));
     const health = currentEventsHealth();
     expect(health.packVersion).toBe(createHash('sha256').update(JSON.stringify(bank)).digest('hex'));
-    expect(health.playable).toBeGreaterThanOrEqual(3);
+    expect(health.playable).toBeGreaterThanOrEqual(MIN_QUESTIONS_PER_CATEGORY);
     const host = await client();
     const player = await client();
     const { code } = await createRoom(host);

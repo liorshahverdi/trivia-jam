@@ -1,3 +1,4 @@
+import { MIN_QUESTIONS_PER_CATEGORY } from '@trivia-jam/shared';
 import { deduplicate } from '../tools/src/deduplicator.ts';
 import { validateStaticCurrentEventQuestion } from '../tools/src/current-events-static.ts';
 import { readBlocklist } from '../tools/src/writer.ts';
@@ -25,7 +26,7 @@ export function mergePack(existing, incoming, now = new Date(), blocked = readBl
     additions.push(q);
   }
   // Accumulate the first edition in the private rolling cache, not in production.
-  if (!additions.length || keep.length + additions.length < 3) return null;
+  if (!additions.length || keep.length + additions.length < MIN_QUESTIONS_PER_CATEGORY) return null;
   return {
     questions: [...keep, ...additions],
     added: additions.length,

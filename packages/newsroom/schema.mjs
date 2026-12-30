@@ -54,6 +54,7 @@ export const candidateSchema = z
 export const citations = z
   .array(z.object({ index: z.number().int().nonnegative(), evidence: z.string().trim().min(8).max(220) }))
   .min(2);
+export const ROLLING_LIMIT = 40;
 export const previewSchema = z
   .array(
     candidateSchema.safeExtend({
@@ -62,7 +63,7 @@ export const previewSchema = z
       reviewNote: z.string().max(1600).optional(),
     }),
   )
-  .max(15)
+  .max(ROLLING_LIMIT)
   .refine(
     (items) =>
       new Set(items.map((i) => i.draft.story.toLowerCase())).size === items.length &&

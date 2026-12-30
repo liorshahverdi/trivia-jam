@@ -130,6 +130,35 @@ test('one targeted rewrite is blind checked, budgeted and logged before chief se
   assert.match(tight.rejected[0].reason, /contains the correct answer/);
 });
 
+test('a rolling edition can reach the production floor across runs', async () => {
+  const {
+    pack: [item],
+  } = await run([...responses]);
+  const prior = Array.from({ length: 20 }, (_, i) => ({
+    ...item,
+    draft: { ...draft, story: `Event ${i}`, question: `Which facility opened in district ${i}?` },
+    coverage: item.coverage.map((a) => ({ ...a, url: `${a.url}/${i}` })),
+  }));
+  const reports = prior.flatMap((i) => i.coverage.map((a, j) => ({ ...articles[j], url: a.url })));
+  const result = await run([{ keep: prior.map((_, i) => i) }], {
+    clusters: [],
+    prior: previewSchema.parse(prior),
+    articles: reports,
+  });
+  assert.equal(result.pack.length, 20);
+});
+
+test('a scheduled date and mixed person/object options are sent back to the writer', async () => {
+  for (const flawed of [
+    { ...draft, question: 'On what date is the central opening scheduled?' },
+    { ...draft, options: ['rail station', 'James Morgan', 'Sarah Jones', 'bus terminal'] },
+  ]) {
+    const result = await run([...responses.slice(0, 2), flawed]);
+    assert.equal(result.calls, 3);
+    assert.match(result.rejected[0].reason, /date|parallel/);
+  }
+});
+
 test('ongoing emergency evacuations cannot become a game even if an editor suggests them', async () => {
   const unsafe = { ...draft, question: 'What opened during mandatory evacuations in the city?' };
   const result = await run([...responses.slice(0, 2), unsafe]);

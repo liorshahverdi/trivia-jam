@@ -30,10 +30,14 @@ test('no candidates, duplicates and a thin first pack never erase the last bank'
 });
 test('merge preserves active entries and drops expired and blocked items only on successful replacement', () => {
   const blocked = { ...a, id: 'blocked' };
-  const live = [old, a, blocked, b];
+  const retained = Array.from({ length: 17 }, (_, i) =>
+    make(`live-${i}`, `Which event was held in district ${i}?`),
+  );
+  const live = [old, a, blocked, b, ...retained];
+  assert.equal(mergePack(live.slice(0, -1), [c], now, new Set(['blocked'])), null);
   const update = mergePack(live, [c], now, new Set(['blocked']));
-  assert.deepEqual(update, { questions: [a, b, c], added: 1, removed: 2 });
-  assert.equal(live.length, 4);
+  assert.deepEqual(update, { questions: [a, b, ...retained, c], added: 1, removed: 2 });
+  assert.equal(live.length, 21);
   assert.equal(mergePack([a, b], [c], now, new Set([c.id])), null);
   assert.throws(() => mergePack([a, b], [{ ...c, correctIndex: 7 }], now), /Invalid new/);
 });

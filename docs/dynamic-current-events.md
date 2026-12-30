@@ -44,13 +44,13 @@ CRON_TZ=UTC
 17 */6 * * * /absolute/path/to/private-launcher >> /absolute/path/to/newsroom.log 2>&1
 ```
 
-Runs are serialized. Rolling history and unpublished candidates persist under `.newsroom/`; do not commit those files. New questions pass the existing subject, option, source, answer rotation, deduplication and blocklist checks. The merge retains unexpired non-blocked questions, excludes reused source URLs, and requires at least three total questions. If no safe additions are available, nothing is committed. Expired items are removed with the next accepted update; the server independently excludes expired questions. New entries expire 21 days after their source publication. A first edition can accumulate across runs.
+Runs are serialized. Rolling history and unpublished candidates persist under `.newsroom/`; do not commit those files. New questions pass the existing subject, option, source, answer rotation, deduplication and blocklist checks. The merge retains unexpired non-blocked questions, excludes reused source URLs, and requires at least 20 total playable questions (the same floor as committed-pack CI). If no safe additions are available, nothing is committed. Expired items are removed with the next accepted update; the server independently excludes expired questions. New entries expire 21 days after their source publication. A first edition can accumulate up to 40 reviewed candidates across multiple runs within the seven-day event window.
 
 Only the question JSON is committed. A normal non-force Git push triggers existing CI, Pages and Render deployment on main; Render serves the pack copied into shared build output. Concurrent branch movement fails the push instead of overriding someone else's work. Review local logs and Git history for failures. To roll back, disable cron and revert the question commit. No API key is needed for deployment by the worker.
 
 ## Verification and alerts
 
-The publishing wrapper sets `NEWS_CHECK_STAGED_PACK=1` for the test suite. The extra Socket.IO check compares the staged JSON with the loaded pack, requires at least three playable questions, joins a player and starts a Current Events-only game. A player must actually receive a question without the answer key. Normal CI can still run when the historical bank is empty or expired.
+The publishing wrapper sets `NEWS_CHECK_STAGED_PACK=1` for the test suite. The extra Socket.IO check compares the staged JSON with the loaded pack, requires at least 20 playable questions, joins a player and starts a Current Events-only game. A player must actually receive a question without the answer key. Normal CI can still run when the historical bank is empty or expired.
 
 The wrapper records `.newsroom/status.json` after a worktree run: outcome, last discovery, inference and successful Git push, busy counts, failures and editorial totals. Adapter exit 75 means busy; no fallback is attempted. `lastPublication` means Git accepted the push, not that Render loaded it. Inspect the private editorial log for individual rejections and targeted corrections. Failures before worktree setup are visible only in the launcher's logs.
 
