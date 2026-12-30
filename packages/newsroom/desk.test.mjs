@@ -78,6 +78,16 @@ test('desk researches a near miss, corroborates, writes, blind checks and assemb
     [],
   );
 });
+test('rolling candidates retain blind citations and fail if one source edits its evidence', async () => {
+  const { pack } = await run([...responses]);
+  const prior = previewSchema.parse(JSON.parse(JSON.stringify(pack)));
+  assert.deepEqual(prior[0].reviewEvidence, responses[3].detail);
+  const changed = articles.map((a, i) => (i === 1 ? { ...a, summary: 'Correction issued.' } : a));
+  const result = await run([], { prior, articles: changed, clusters: [] });
+  assert.equal(result.calls, 0);
+  assert.deepEqual(result.pack, []);
+});
+
 test('agents cannot manufacture coverage or force a vetoed story through', async () => {
   const weak = await run([responses[0], { sources: [0, 1, 2, 3, 3], development: 'Opened' }]);
   assert.equal(weak.pack.length, 0);

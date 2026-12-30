@@ -1,6 +1,9 @@
 import Parser from 'rss-parser';
 
 // Publisher families, not feed counts, determine reach. Never follow article links.
+// Section feeds retain stories that have already rolled off the front page.
+const sections = (outlet, segment, base, names, suffix = '') =>
+  names.split(' ').map((name) => [outlet, segment, base + name + suffix]);
 const feeds = [
   ['BBC', 'world', 'https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml'],
   ['BBC', 'world', 'https://feeds.bbci.co.uk/news/world/rss.xml'],
@@ -22,6 +25,47 @@ const feeds = [
   ['NYT', 'national', 'https://rss.nytimes.com/services/xml/rss/nyt/Movies.xml'],
   ['Verge', 'technology', 'https://www.theverge.com/rss/index.xml'],
   ['ESPN', 'sports', 'https://www.espn.com/espn/rss/news'],
+  ...sections(
+    'BBC',
+    'world',
+    'https://feeds.bbci.co.uk/news/',
+    'business technology science_and_environment entertainment_and_arts',
+    '/rss.xml',
+  ),
+  ...sections(
+    'NYT',
+    'national',
+    'https://rss.nytimes.com/services/xml/rss/nyt/',
+    'World Business Technology Science Arts',
+    '.xml',
+  ),
+  ...sections('NPR', 'national', 'https://feeds.npr.org/', '1006 1007 1008 1019', '/rss.xml'),
+  ...sections(
+    'CBS',
+    'broadcast',
+    'https://www.cbsnews.com/latest/rss/',
+    'world us moneywatch technology entertainment',
+  ),
+  ...sections('NBC', 'broadcast', 'https://feeds.nbcnews.com/nbcnews/public/', 'world business'),
+  ...sections(
+    'Guardian',
+    'world',
+    'https://www.theguardian.com/',
+    'business technology culture sport',
+    '/rss',
+  ),
+  ['ABC', 'broadcast', 'https://abcnews.go.com/abcnews/usheadlines'],
+  ['CBC', 'world', 'https://www.cbc.ca/webfeed/rss/rss-world'],
+  ['CBC', 'world', 'https://www.cbc.ca/webfeed/rss/rss-technology'],
+  ['DW', 'world', 'https://rss.dw.com/rdf/rss-en-world'],
+  ['Al Jazeera', 'world', 'https://www.aljazeera.com/xml/rss/all.xml'],
+  ['Independent', 'world', 'https://www.independent.co.uk/news/world/rss'],
+  ['Independent', 'world', 'https://www.independent.co.uk/news/world/americas/rss'],
+  ['Sky News', 'world', 'https://feeds.skynews.com/feeds/rss/world.xml'],
+  ['France 24', 'world', 'https://www.france24.com/en/rss'],
+  ['Time', 'national', 'https://time.com/feed/'],
+  ['LA Times', 'national', 'https://www.latimes.com/world-nation/rss2.0.xml'],
+  ['Space.com', 'science', 'https://www.space.com/feeds/all'],
 ];
 const parser = new Parser();
 const day = 86400000;
@@ -55,7 +99,9 @@ export async function discover() {
             ? 'AP'
             : /\bReuters\b/i.test(credit)
               ? 'Reuters'
-              : outlet;
+              : /\b(AFP|Agence France-Presse)\b/.test(credit)
+                ? 'AFP'
+                : outlet;
           return [
             {
               outlet,

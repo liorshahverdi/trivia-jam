@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { isSafeArticleForTrivia } from '../tools/src/current-events-static.ts';
 import { discover, rank } from './scout.mjs';
 import { modelClient } from './local-model.mjs';
 import { runDesk } from './desk.mjs';
@@ -37,7 +38,10 @@ async function run(command) {
     const age = now - Date.parse(a.publishedAt);
     return age >= 0 && age < 7 * 86400000;
   });
-  const clusters = rank(retained, now);
+  const suitable = retained.filter((article) =>
+    isSafeArticleForTrivia({ ...article, description: article.summary }),
+  );
+  const clusters = rank(suitable, now);
   const qualified = clusters.filter((c) => c.eligible);
   await save('history', retained);
   await save('report', { errors, qualified, nearMisses: clusters.filter((c) => !c.eligible).slice(0, 10) });
@@ -49,7 +53,7 @@ async function run(command) {
   const live = JSON.parse(await readFile(bank, 'utf8'));
   const { pack, trace, rejected, calls } = await runDesk({
     clusters,
-    articles: retained,
+    articles: suitable,
     prior,
     live,
     ask,

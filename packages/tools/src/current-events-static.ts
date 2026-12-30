@@ -334,7 +334,7 @@ function hasUnsafeCurrentEventsSubject(text: string): boolean {
   return /\b(war|battle|battles|conflict|conflicts|congo|rwanda|strike|strikes|missile|russia|ukraine|israel|iran|trump|death|deaths|dead|deadly|kill|kills|killed|shooting|crime|earthquake|earthquakes|heatwave|religion|bible|schools?|child marriage|sierra leone|rescuers|survivors|devastating|detention|immigrant|bankruptcy)\b/.test(normalized);
 }
 
-function isSafeArticleForTrivia(article: NewsArticle): boolean {
+export function isSafeArticleForTrivia(article: NewsArticle): boolean {
   const text = [article.title, article.description ?? '', article.sourceName ?? ''].join(' ');
   if (hasUnsafeCurrentEventsSubject(text)) return false;
   return !/\b(review|opinion|editorial|recap|rumor|rumour|ranked|ranking|blog|lawsuit|scandal|sanction|sanctions|smuggling|epstein)\b/.test(normalizeTextForSupport(text));

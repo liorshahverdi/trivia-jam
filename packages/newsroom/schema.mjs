@@ -51,8 +51,17 @@ export const candidateSchema = z
       ctx.addIssue({ code: 'custom', message: 'Insufficient independent coverage or detail evidence' });
     }
   });
+export const citations = z
+  .array(z.object({ index: z.number().int().nonnegative(), evidence: z.string().trim().min(8).max(220) }))
+  .min(2);
 export const previewSchema = z
-  .array(candidateSchema.safeExtend({ approvedBy: z.literal('') }))
+  .array(
+    candidateSchema.safeExtend({
+      approvedBy: z.literal(''),
+      reviewEvidence: citations.optional(),
+      reviewNote: z.string().max(500).optional(),
+    }),
+  )
   .max(15)
   .refine(
     (items) =>
