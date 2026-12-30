@@ -30,6 +30,8 @@ printf '%s\n' '#!/bin/bash' 'set -eu' \
   'fi' > "$tmp/bin/npm"
 chmod +x "$tmp/bin/npm"
 export PATH="$tmp/bin:$PATH"
+if NEWS_EXPECT_REV=wrong bash scripts/newsroom-cron.sh; then exit 1; fi
+export NEWS_EXPECT_REV="$base"
 check() {
   node -e 'if (require("./.newsroom/status.json").outcome !== process.argv[1]) process.exit(1)' "$1"
 }
@@ -45,6 +47,7 @@ check failed
 test "$(git --git-dir="$tmp/remote" rev-parse main)" = "$base"
 bash scripts/newsroom-cron.sh
 check published
+unset NEWS_EXPECT_REV
 test "$(git --git-dir="$tmp/remote" diff --name-only "$base" main)" = "$pack"
 bash scripts/newsroom-cron.sh
 check unchanged

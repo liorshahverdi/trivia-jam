@@ -17,6 +17,10 @@ case ${NEWS_PUBLISH:-0} in 0|1) ;; *) echo 'NEWS_PUBLISH must be 0 or 1' >&2; ex
 rm -f "$state/tested-pack.json"
 git fetch --quiet origin "refs/heads/$branch"
 base=$(git rev-parse FETCH_HEAD)
+if [[ -n ${NEWS_EXPECT_REV:-} && $base != "$NEWS_EXPECT_REV" ]]; then
+  echo 'Upstream revision changed; refusing to run an unexpected checkout' >&2
+  exit 1
+fi
 work=$(mktemp -d)
 outcome=failed
 cleanup() {
