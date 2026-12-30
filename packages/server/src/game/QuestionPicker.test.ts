@@ -9,7 +9,7 @@ vi.mock('@trivia-jam/shared/questions', () => ({
   clearQuestionPackCache: () => {},
 }));
 
-const { selectQuestions, shuffleOptions } = await import('./QuestionPicker');
+const { selectQuestions, shuffleOptions, currentEventsHealth } = await import('./QuestionPicker');
 const { clearFlags, flagQuestion } = await import('./questionFlags');
 
 function q(id: string, category: Category, difficulty: Question['difficulty'] = 'medium', extra: Partial<Question> = {}): Question {
@@ -66,6 +66,11 @@ describe('QuestionPicker', () => {
     flagQuestion('flagged', 'p2');
     const ids = selectQuestions({ categories: ['current-events'], count: 10, now: NOW }).map((s) => s.id);
     expect(ids).toEqual(['fresh']);
+    const health = currentEventsHealth(NOW);
+    expect(health).toEqual({ playable: 1, expiringWithinThreeDays: 0, packVersion: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(currentEventsHealth(Date.parse('2026-08-09')).expiringWithinThreeDays).toBe(1);
+    expect(currentEventsHealth(Date.parse('2026-08-11')).playable).toBe(0);
+    expect(currentEventsHealth(Date.parse('2026-08-11')).packVersion).toBe(health.packVersion);
   });
 
   it('prefers unseen questions and only repeats when the pack runs dry', () => {

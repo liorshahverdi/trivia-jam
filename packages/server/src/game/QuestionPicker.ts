@@ -1,4 +1,5 @@
 import type { Category, Difficulty, DifficultySetting, Question } from '@trivia-jam/shared';
+import { createHash } from 'node:crypto';
 import { isCategory } from '@trivia-jam/shared';
 import { clearQuestionPackCache, loadBlocklist, loadQuestionPack } from '@trivia-jam/shared/questions';
 import { isRuntimeExcluded } from './questionFlags.js';
@@ -47,6 +48,24 @@ export function isExpired(question: Question, now: number): boolean {
   return !Number.isNaN(expiresAt) && expiresAt <= now;
 }
 
+function playable(category: Category, now: number): Question[] {
+  const blocked = loadBlocklist();
+  return loadQuestionPack(category).filter(
+    (q) => !blocked.has(q.id) && !isRuntimeExcluded(q.id) && !isExpired(q, now),
+  );
+}
+
+/** Fingerprint the loaded pack, but count only questions this process can serve. */
+export function currentEventsHealth(now = Date.now()) {
+  const available = playable('current-events', now);
+  const packVersion = createHash('sha256').update(JSON.stringify(loadQuestionPack('current-events'))).digest('hex');
+  return {
+    packVersion,
+    playable: available.length,
+    expiringWithinThreeDays: available.filter(q => isExpired(q, now + 3 * 86400000)).length,
+  };
+}
+
 /** Interleave per-category lists so one huge pack can't crowd out the others. */
 function roundRobin<T>(lists: T[][], limit: number): T[] {
   const out: T[] = [];
@@ -75,14 +94,8 @@ export function selectQuestions({
   const validCategories = shuffle([...new Set(categories.filter(isCategory))] as Category[], random);
   if (validCategories.length === 0 || count <= 0) return [];
 
-  const blocked = loadBlocklist();
   const wantDifficulty = difficulty === 'mixed' ? null : difficulty;
-
-  const playableByCategory = validCategories.map((category) =>
-    loadQuestionPack(category).filter(
-      (q) => !blocked.has(q.id) && !isRuntimeExcluded(q.id) && !isExpired(q, now),
-    ),
-  );
+  const playableByCategory = validCategories.map((category) => playable(category, now));
 
   // Preference tiers: fresh + requested difficulty, fresh + other difficulty,
   // then (only if the room has exhausted the pack) repeats in the same order.

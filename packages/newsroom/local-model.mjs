@@ -5,7 +5,8 @@ import { isAbsolute } from 'node:path';
 function invoke(command, input) {
   return new Promise((resolve, reject) => {
     const child = execFile(command, [], { timeout: 300000, maxBuffer: 256 * 1024 }, (error, stdout) => {
-      if (error) reject(new Error(`Local model command failed (${error.code ?? error.signal})`));
+      if (error?.code === 75) reject(Object.assign(new Error('Local model is busy'), { code: 'MODEL_BUSY' }));
+      else if (error) reject(new Error(`Local model command failed (${error.code ?? error.signal})`));
       else resolve(stdout);
     });
     child.stdin.on('error', () => reject(new Error('Local model command closed stdin')));

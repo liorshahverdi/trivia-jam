@@ -1,29 +1,42 @@
 import { createHash } from 'node:crypto';
-import { refreshCurrentEventsJson } from '../tools/src/current-events-static.ts';
+import {
+  refreshCurrentEventsJson,
+  validateStaticCurrentEventQuestion,
+} from '../tools/src/current-events-static.ts';
 import { readBlocklist } from '../tools/src/writer.ts';
 import { previewSchema } from './schema.mjs';
 
 // Reuse the existing validator, source support, answer rotation and deduper.
 // The only writer is in memory: CI never edits a checked-in question bank.
-export async function buildPack(items, articles, now = new Date(), blocked = readBlocklist()) {
+export async function buildPack(items, articles, now = new Date(), blocked = readBlocklist(), excluded = []) {
   const rows = [];
   const today = Date.parse(now.toISOString().slice(0, 10));
   const reports = new Map(articles.map((a) => [a.url, a]));
   for (const { draft, coverage } of previewSchema.parse(items)) {
     const age = today - Date.parse(draft.eventDate);
-    if (age < 0 || age >= 7 * 86400000) continue;
+    const reject = (reason) => excluded.push({ story: draft.story, reason });
+    if (age < 0 || age >= 7 * 86400000) {
+      reject('Event outside the weekly window');
+      continue;
+    }
     const { question, options, correctIndex, difficulty } = draft;
     const answer = options[correctIndex].toLowerCase();
     const source = coverage
       .filter((a) => a.supportsDetail)
       .map((a) => reports.get(a.url))
       .find((a) => a && `${a.title} ${a.summary}`.toLowerCase().includes(answer));
-    if (!source) continue;
+    if (!source) {
+      reject('No blind-review citation contains the verbatim correct option in its article');
+      continue;
+    }
     const id =
       'current-events-dynamic-' +
       createHash('sha256').update(question.trim().toLowerCase()).digest('hex').slice(0, 20);
-    if (blocked.has(id)) continue;
-    rows.push({
+    if (blocked.has(id)) {
+      reject('Question is blocklisted');
+      continue;
+    }
+    const row = {
       id,
       category: 'current-events',
       question,
@@ -32,7 +45,10 @@ export async function buildPack(items, articles, now = new Date(), blocked = rea
       difficulty,
       sourceUrl: source.url,
       publishedAt: source.publishedAt,
-    });
+    };
+    const check = validateStaticCurrentEventQuestion(row, now, 7);
+    if (!check.valid) reject(check.reason);
+    else rows.push(row);
   }
   let pack = [];
   await refreshCurrentEventsJson({
@@ -52,5 +68,14 @@ export async function buildPack(items, articles, now = new Date(), blocked = rea
       pack = questions;
     },
   });
+  for (const row of rows) {
+    if (!pack.some((q) => q.id === row.id)) {
+      const { draft } = items.find((item) => item.draft.question === row.question);
+      excluded.push({
+        story: draft.story,
+        reason: 'Duplicate question or normalized answer missing from source',
+      });
+    }
+  }
   return pack;
 }

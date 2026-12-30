@@ -60,9 +60,9 @@ async function run(command) {
     now,
     limit: Number(process.env.NEWS_MAX_CALLS ?? 17),
   });
-  const questions = await buildPack(pack, retained, now);
+  const excluded = [];
+  const questions = await buildPack(pack, suitable, now, undefined, excluded);
   const accepted = pack.filter((item) => questions.some((q) => q.question === item.draft.question));
-  const excluded = pack.filter((item) => !accepted.includes(item)).map((item) => item.draft.story);
   await save('editorial-log', {
     calls,
     trace,
@@ -90,5 +90,5 @@ try {
   await run(process.argv[2]);
 } catch (error) {
   console.error(error.message);
-  process.exitCode = 1;
+  process.exitCode = error.code === 'MODEL_BUSY' ? 75 : 1;
 }

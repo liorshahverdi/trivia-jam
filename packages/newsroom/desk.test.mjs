@@ -118,6 +118,18 @@ test('one malformed assignment can retry inside the budget, never an editorial v
   assert.equal(attempts, 1);
 });
 
+test('one targeted rewrite is blind checked, budgeted and logged before chief selection', async () => {
+  const flawed = { ...draft, question: 'Where did the new rail station open yesterday?' };
+  const replies = [...responses.slice(0, 2), flawed, ...responses.slice(2)];
+  const result = await run(replies, { limit: 6 });
+  assert.equal(result.calls, 6);
+  assert.match(result.trace.find((t) => t.role === 'revise').reason, /contains the correct answer/);
+  assert.equal(result.pack[0].draft.question, draft.question);
+  const tight = await run([...responses.slice(0, 2), flawed]);
+  assert.equal(tight.calls, 3);
+  assert.match(tight.rejected[0].reason, /contains the correct answer/);
+});
+
 test('desk skips known stories and reserves the final editorial call', async () => {
   const { pack } = await run([...responses]);
   const next = await run([{ keep: [0] }], { prior: pack });

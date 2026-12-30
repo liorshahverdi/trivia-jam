@@ -18,7 +18,12 @@ rm -f "$state/tested-pack.json"
 git fetch --quiet origin "refs/heads/$branch"
 base=$(git rev-parse FETCH_HEAD)
 work=$(mktemp -d)
+outcome=failed
 cleanup() {
+  if [[ -f $work/packages/newsroom/monitor.mjs ]]; then
+    (cd "$work" && node packages/newsroom/monitor.mjs record "$state" "$outcome") || echo 'Could not record worker status' >&2
+  fi
+  cd "$repo"
   git worktree remove --force "$work" 2>/dev/null || rmdir "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -42,15 +47,17 @@ for name in history rolling report editorial-log evidence current-events; do
     rm -f "$state/$name.json"
   fi
 done
+if [[ $result == 75 ]]; then outcome=busy; echo 'Model busy; skipping run'; exit 0; fi
 if [[ $result != 0 ]]; then exit "$result"; fi
 pack=packages/shared/src/questions/current-events.json
-if git diff --quiet -- "$pack"; then echo 'No publishable change'; exit 0; fi
+if git diff --quiet -- "$pack"; then outcome=unchanged; echo 'No publishable change'; exit 0; fi
 npm run build
 npm test
 [[ $(git diff --name-only) == "$pack" ]] || { echo 'Unexpected tracked changes' >&2; exit 1; }
 git diff --check -- "$pack"
 if [[ ${NEWS_PUBLISH:-0} != 1 ]]; then
   cp "$pack" "$state/tested-pack.json"
+  outcome=tested
   echo 'Dry run passed; nothing pushed.'
   exit 0
 fi
@@ -58,3 +65,4 @@ git add -- "$pack"
 git commit --only -m 'chore: refresh current events from the local newsroom' -- "$pack"
 # No force, no rebase: if the remote moved, discard this checkout and try next run.
 git push origin "HEAD:refs/heads/$branch"
+outcome=published
