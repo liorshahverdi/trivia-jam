@@ -1,22 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkAccess } from './editor.mjs';
+import { modelClient } from './local-model.mjs';
 import { runDesk } from './desk.mjs';
 import { rank } from './scout.mjs';
 import { previewSchema } from './schema.mjs';
 import { buildPack } from './pack.mjs';
 
-test('OpenAI preflight checks the exact configured model and never falls back', async () => {
-  const env = { NEWS_BASE_URL: 'https://api.openai.com/v1', NEWS_API_KEY: 'test', NEWS_MODEL: '6.2-sol' };
-  const urls = [];
-  await assert.rejects(
-    checkAccess(env, async (url) => {
-      urls.push(url);
-      return { ok: false, status: 404 };
-    }),
-    /Cannot verify access/,
+test('reject cloud endpoints and run a local adapter without network fallback', async () => {
+  assert.throws(
+    () => modelClient({ NEWS_MODEL: 'local', NEWS_BASE_URL: 'https://example.org/v1' }),
+    /loopback/,
   );
-  assert.deepEqual(urls, ['https://api.openai.com/v1/models/6.2-sol']);
+  const ask = modelClient(
+    { NEWS_MODEL: 'local', NEWS_MODEL_COMMAND: '/adapter' },
+    assert.fail,
+    async (command, input) => {
+      assert.equal(command, '/adapter');
+      assert.equal(input.model, 'local');
+      assert.equal(input.messages[1].content, '{"title":"untrusted"}');
+      return '{"ok":true}';
+    },
+  );
+  assert.deepEqual(await ask('task', { title: 'untrusted' }), { ok: true });
 });
 
 const now = new Date('2026-01-10T12:00Z');
@@ -79,6 +84,15 @@ test('agents cannot manufacture coverage or force a vetoed story through', async
   assert.equal(weak.calls, 2);
   assert.equal((await run([...responses.slice(0, 4), { keep: [] }])).pack.length, 0);
 });
+test('editorial vetoes are recorded and never produce a publishable batch', async () => {
+  const veto = { reject: 'insufficient evidence' };
+  for (const replies of [[veto], [...responses.slice(0, 4), veto]]) {
+    const { pack, rejected } = await run(replies);
+    assert.deepEqual(pack, []);
+    assert.equal(rejected[0].reason, veto.reject);
+  }
+});
+
 test('desk skips known stories and reserves the final editorial call', async () => {
   const { pack } = await run([...responses]);
   const next = await run([{ keep: [0] }], { prior: pack });

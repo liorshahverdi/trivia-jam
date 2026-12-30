@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { candidate } from './editor.mjs';
+import { candidate, instructions } from './editor.mjs';
 import { assess } from './scout.mjs';
 import { previewSchema } from './schema.mjs';
 
-const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Avoid redundant events, gossip and niche updates. Pick up to capacity from leads. For each, issue a short search query with distinctive names and event keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
+const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Avoid redundant events, gossip and niche updates. Prioritize leads with five or more outlets. Avoid violence, tragedies and volatile political disputes that fail the game safety filters. Pick up to capacity from leads. For each, issue a short search query with distinctive names and event keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
 const research = `You are the reporting desk. Read the search results. Return only the zero-based indices of reports about the SAME specific development as the lead, with one report per outlet. Exclude unrelated events, speculation, conflicting facts, corrections superseding the story and syndicated duplicates. Identify the central change independently reported by multiple sources, not a side detail. Return {"sources":[0,1,2,3,4],"development":"what changed"} or reject.`;
 const chief = `As final editor, select a varied, news-first weekly edition. Verify question, answer AND explanation against the supporting excerpts. Reject anything unsupported, misleading, stale, insensitive or ambiguous. Require direct recall of the main development rather than jokes, nicknames, incidental numbers or background trivia. Keep humor in the reveal only when appropriate. Avoid duplicate events and heavy repetition of people. Prefer major US and international news over sports and entertainment. Return {"keep":[zero-based indices in priority order]} with at most 15 entries; never pad. Empty is allowed.`;
 const index = z.number().int().nonnegative();
@@ -63,7 +63,12 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
     if (calls >= limit) throw new Error('Editorial budget exhausted');
     calls++;
     trace.push({ role, call: calls });
-    return ask(task, data);
+    const result = await ask(`${instructions} ${task}`, data);
+    if (!result.reject) return result;
+    const reason = String(result.reject).slice(0, 250);
+    if (role !== 'assign' && role !== 'chief') throw new Error(reason);
+    rejected.push({ story: role, reason });
+    return role === 'assign' ? { assignments: [] } : { keep: [] };
   };
   const capacity = Math.min(15, Math.floor((limit - 2) / 3));
   const assignments = leads.length
@@ -113,7 +118,7 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
       pool.push(item);
       for (const a of item.coverage) seen.add(a.url);
     } catch (error) {
-      if (/^Model HTTP|^Malformed model|^Editorial budget/.test(error.message)) throw error;
+      if (/^Model HTTP|^Local model|^Editorial budget|^fetch failed/.test(error.message)) throw error;
       rejected.push({ story: lead.articles[0].title, reason: error.message });
     }
   }

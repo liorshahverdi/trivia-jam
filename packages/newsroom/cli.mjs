@@ -1,9 +1,12 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { discover, rank } from './scout.mjs';
-import { checkAccess, modelClient } from './editor.mjs';
+import { modelClient } from './local-model.mjs';
 import { runDesk } from './desk.mjs';
 import { previewSchema } from './schema.mjs';
 import { buildPack } from './pack.mjs';
+import { mergePack } from './publish.mjs';
+
+const bank = 'packages/shared/src/questions/current-events.json';
 
 const dir = '.newsroom';
 async function cached(name) {
@@ -20,12 +23,12 @@ async function save(name, content) {
   await rename(`${path}.tmp`, path);
 }
 async function run(command) {
-  if (!['scan', 'draft'].includes(command)) throw new Error('Use npm run newsroom -- scan or draft');
+  if (!['scan', 'draft', 'stage'].includes(command))
+    throw new Error('Use npm run newsroom -- scan, draft or stage');
   await mkdir(dir, { recursive: true });
-  if (command === 'draft') {
+  if (command !== 'scan') {
     for (const name of ['current-events', 'editorial-log', 'evidence'])
       await rm(`${dir}/${name}.json`, { force: true });
-    await checkAccess(process.env);
   }
   const { articles, errors } = await discover();
   const now = new Date();
@@ -43,7 +46,7 @@ async function run(command) {
   if (command === 'scan') return;
   const ask = modelClient(process.env);
   const prior = previewSchema.parse(await cached('rolling'));
-  const live = JSON.parse(await readFile('packages/shared/src/questions/current-events.json', 'utf8'));
+  const live = JSON.parse(await readFile(bank, 'utf8'));
   const { pack, trace, rejected, calls } = await runDesk({
     clusters,
     articles: retained,
@@ -51,7 +54,7 @@ async function run(command) {
     live,
     ask,
     now,
-    limit: Number(process.env.NEWS_MAX_CALLS),
+    limit: Number(process.env.NEWS_MAX_CALLS ?? 17),
   });
   const questions = await buildPack(pack, retained, now);
   const accepted = pack.filter((item) => questions.some((q) => q.question === item.draft.question));
@@ -71,6 +74,13 @@ async function run(command) {
   await save('evidence', accepted);
   await save('current-events', questions);
   console.log({ preview: questions.length, rejected: rejected.length, calls });
+  if (command === 'stage') {
+    const result = mergePack(live, questions, now);
+    if (!result) return console.log('No safe update yet. Keeping the current bank.');
+    await writeFile(`${bank}.tmp`, JSON.stringify(result.questions, null, 2) + '\n');
+    await rename(`${bank}.tmp`, bank);
+    console.log({ added: result.added, removed: result.removed, total: result.questions.length });
+  }
 }
 try {
   await run(process.argv[2]);

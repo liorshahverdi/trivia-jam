@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rank } from './scout.mjs';
-import { candidate, modelClient } from './editor.mjs';
+import { candidate } from './editor.mjs';
+import { modelClient } from './local-model.mjs';
 import { previewSchema } from './schema.mjs';
 
 const now = new Date('2026-01-10T10:00:00Z');
@@ -80,7 +81,7 @@ test('no default spend; hard limit counts failed calls too', async () => {
   assert.throws(() => modelClient({}));
   let calls = 0;
   const client = modelClient(
-    { NEWS_MAX_CALLS: '2', NEWS_BASE_URL: 'https://example.org/v1', NEWS_MODEL: 'test' },
+    { NEWS_MAX_CALLS: '2', NEWS_BASE_URL: 'http://127.0.0.1:8080/v1', NEWS_MODEL: 'test' },
     async () => {
       calls++;
       return { ok: false, status: 429 };
