@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rank } from './scout.mjs';
+import { isSafeArticleForTrivia } from '../tools/src/current-events-static.ts';
 import { candidate } from './editor.mjs';
 import { modelClient } from './local-model.mjs';
 import { previewSchema } from './schema.mjs';
@@ -37,7 +38,7 @@ const ask = async (_, data) => {
 test('coverage gates reject narrow audiences, wire copies, duplicate URLs and stale reports', () => {
   assert.ok(cluster.eligible);
   for (const articles of [
-    items.slice(1),
+    items.slice(0, 2),
     items.map((a) => ({ ...a, origin: 'AP' })),
     items.map((a) => ({ ...a, byline: 'same reporter' })),
     items.map((a) => ({ ...a, title: 'Identical headline repeated on wire' })),
@@ -48,6 +49,30 @@ test('coverage gates reject narrow audiences, wire copies, duplicate URLs and st
   }
   assert.deepEqual(rank(items, new Date('2026-01-17T10:00:00Z')), []);
 });
+test('prominent three-outlet stories may qualify, but one wire and niche coverage cannot', () => {
+  const trio = items.slice(0, 3).map((a, i) => ({ ...a, origin: i === 0 ? 'wire' : 'other' }));
+  assert.ok(rank(trio, now)[0].eligible);
+  assert.ok(
+    !rank(
+      trio.map((a) => ({ ...a, origin: 'wire' })),
+      now,
+    )[0].eligible,
+  );
+  assert.ok(!rank([...trio.slice(0, 2), items[4]], now)[0].eligible);
+  assert.ok(rank([...items.slice(0, 3), items[4]], now)[0].eligible);
+});
+
+test('neutral political and diplomatic developments are eligible, tragedies remain excluded', () => {
+  for (const title of [
+    'Trump announces new trade policy',
+    'Ukraine and Russia agree to ceasefire talks',
+    'Iran sanctions lifted in trade agreement',
+  ])
+    assert.equal(isSafeArticleForTrivia({ title }), true);
+  for (const title of ['Earthquake kills dozens', 'School shooting', 'Emergency evacuation orders'])
+    assert.equal(isSafeArticleForTrivia({ title }), false);
+});
+
 test('preview enforces unique stories and independent detail evidence', async () => {
   const item = await candidate(cluster, ask, now);
   assert.equal(item.approvedBy, '');

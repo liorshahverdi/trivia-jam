@@ -22,11 +22,8 @@ function draftProblem(value, cluster, now) {
   const names = draft.options.filter((o) => /^\p{Lu}\p{Ll}+ (?:\p{Lu}\p{Ll}+ ?)+$/u.test(o));
   if (names.length === 2 && draft.options.filter((o) => /^\p{Ll}/u.test(o)).length === 2)
     return 'Use parallel answer types and matching capitalization, not names mixed with ordinary objects';
-  const answer = draft.options[draft.correctIndex].toLowerCase();
-  const source = cluster.articles.find((a) =>
-    [a.title, a.summary].some((s) => s.toLowerCase().includes(answer)),
-  );
-  if (!source) return 'Use a short correct answer copied exactly from a supplied title or summary';
+  // Source meaning is checked later by the blind reviewer, audience desk and chief.
+  const source = cluster.articles[0];
   const check = validateStaticCurrentEventQuestion(
     {
       ...draft,
@@ -41,15 +38,26 @@ function draftProblem(value, cluster, now) {
   return check.valid ? null : check.reason;
 }
 
-const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Avoid redundant events, gossip and niche updates. Investigate promising three- and four-outlet leads too: search may find additional outlets. Fill capacity when enough suitable leads exist. Avoid violence, tragedies and volatile political disputes that fail the game safety filters. Pick up to capacity from leads. For each, issue a search query of 3 to 5 distinctive keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
-const research = `You are the reporting desk. Read the search results. Return only the zero-based indices of reports about the SAME specific development as the lead, with one report per outlet. Exclude unrelated events, speculation, conflicting facts, corrections superseding the story and syndicated duplicates. Identify the central change independently reported by multiple sources, not a side detail. The development field must be one short sentence (under 200 characters). Select two or three short phrases central to what changed that a quiz could ask for. Copy each phrase verbatim from the reports (a noun or name, NOT a full sentence). Return {"sources":[0,1,2,3,4],"development":"what changed","answerPhrases":["exact phrase","another exact phrase"]} or reject.`;
+const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Avoid redundant events, gossip and niche updates. Investigate promising three- and four-outlet leads too: search may find additional outlets. Fill capacity when enough suitable leads exist. Include neutral reporting on elections, government, diplomacy, sanctions and international conflicts. Exclude graphic violence, human tragedy, partisan arguments and speculation. Favor developments someone who skimmed the news would recognize. Pick up to capacity from leads. For each, issue a search query of 3 to 5 distinctive keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
+const research = `You are the reporting desk. Read the search results. Return only the zero-based indices of reports about the SAME specific development as the lead, with one report per outlet. Exclude unrelated events, speculation, conflicting facts, corrections superseding the story and syndicated duplicates. Identify the central change independently reported by multiple sources, not a side detail. The development field must be one short sentence (under 200 characters). Select two or three short phrases central to what changed that a quiz could ask for. Copy each phrase verbatim from the reports (a noun or name, NOT a full sentence). Include every qualifying independent outlet up to 16. Three are sufficient for a prominent story. Return {"sources":[0,1,2],"development":"what changed","answerPhrases":["exact phrase","another exact phrase"]} or reject.`;
 const chief = `As final editor, select a varied, news-first weekly edition. Verify question, answer AND explanation against the supporting excerpts. Reject anything unsupported, misleading, stale, insensitive or ambiguous. Require direct recall of the main development rather than jokes, nicknames, incidental numbers or background trivia. Keep humor in the reveal only when appropriate. Avoid duplicate events and heavy repetition of people. Prefer major US and international news over sports and entertainment. Return {"keep":[zero-based indices in priority order]} with at most ${ROLLING_LIMIT} entries. Keep every distinct suitable story; never pad. Reject incidental dates, minor technical details, and giveaways such as people mixed with objects. Empty is allowed.`;
+const audienceTask = `You are the audience editor of a public radio news quiz. Score EACH candidate on four independent criteria. Return ONLY four arrays of candidate IDs, listing only those passing each criterion: {"recognizable":[0],"central":[0],"fairOptions":[0],"corroborated":[0]}. Empty arrays are allowed.
+recognizable: Would a casual reader who followed this week's headlines recognize the development, and would the reveal trigger recognition?
+central: Does the ANSWER capture what made the story newsworthy? Reject committee names, technical minutiae, dates, attendance, nicknames, and other details that require reading the article rather than remembering the headline. Neutral political and non-graphic international developments are welcome. Reject sensitive or exploitative coverage of suffering.
+fairOptions: All four options must be plausible, distinct, parallel and similarly specific; exactly one defensible answer. Reject giveaways and overlapping options.
+corroborated: At least two cited independent passages must each establish the keyed answer. Accept plain-language equivalents only when they mean the same thing, never broader claims, changed details, or inferred intent.`;
 const index = z.number().int().nonnegative();
+const audienceVerdict = z.object({
+  recognizable: z.array(index),
+  central: z.array(index),
+  fairOptions: z.array(index),
+  corroborated: z.array(index),
+});
 const plan = z.object({
   assignments: z.array(z.object({ id: index, query: z.string().trim().min(2).max(120) })).max(20),
 });
 const evidence = z.object({
-  sources: z.array(index).min(5).max(16),
+  sources: z.array(index).min(3).max(16),
   development: z.string().trim().min(4).max(1000),
   answerPhrases: z.array(z.string().trim().min(2).max(100)).max(5).default([]),
 });
@@ -79,8 +87,8 @@ function search(query, lead, articles) {
 }
 
 export async function runDesk({ clusters, articles, ask, limit, now = new Date(), prior = [], live = [] }) {
-  if (!Number.isInteger(limit) || limit < 5 || limit > 60)
-    throw new Error('Set a per-run budget of 5–60 calls');
+  if (!Number.isInteger(limit) || limit < 6 || limit > 60)
+    throw new Error('Set a per-run budget of 6–60 calls');
   const today = now.toISOString().slice(0, 10);
   const trace = [],
     rejected = [];
@@ -115,7 +123,12 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
       rejected.push({ story: item.draft.story, reason: problem });
       continue;
     }
-    pool.push(item);
+    const coverage = item.coverage.map((a) => ({
+      ...a,
+      origin: refreshed.articles.find((r) => r.url === a.url).origin,
+    }));
+    if (new Set(coverage.filter((a) => a.supportsDetail).map((a) => a.origin)).size < 2) continue;
+    pool.push({ ...item, coverage, score: refreshed.score });
     for (const a of item.coverage) seen.add(a.url);
   }
   const leads = clusters
@@ -133,16 +146,20 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
       result = await request(task);
     } catch (error) {
       // Retry syntax only, never a veto or transport error. Reserve a full story and final review.
-      if (role !== 'assign' || error.message !== 'Malformed model response' || limit - calls < 5) throw error;
+      if (role !== 'assign' || error.message !== 'Malformed model response' || limit - calls < 6) throw error;
       result = await request(`${task} Previous output was invalid JSON. Use at most three assignments.`);
     }
     if (!result.reject) return result;
     const reason = String(result.reject).slice(0, 250);
+    if (role === 'audience') {
+      rejected.push({ story: role, reason });
+      return { recognizable: [], central: [], fairOptions: [], corroborated: [] };
+    }
     if (role !== 'assign' && role !== 'chief') throw new Error(reason);
     rejected.push({ story: role, reason });
     return role === 'assign' ? { assignments: [] } : { keep: [] };
   };
-  const capacity = Math.min(15, Math.floor((limit - 2) / 3));
+  const capacity = Math.floor((limit - 3) / 3);
   const assignments = leads.length
     ? plan.parse(
         await call('assign', assignment, {
@@ -160,7 +177,7 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
     : [];
   const attempted = new Set();
   for (const { id, query } of assignments) {
-    if (attempted.size >= capacity || calls + 4 > limit) break;
+    if (attempted.size >= capacity || calls + 5 > limit) break;
     const lead = leads[id];
     if (!lead || attempted.has(id) || lead.articles.some((a) => seen.has(a.url))) continue;
     attempted.add(id);
@@ -194,7 +211,7 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
           let draft = await call('write', task, assignment);
           const reason = draftProblem(draft, cluster, now);
           if (!reason) return draft;
-          if (limit - calls < 3 || /volatile|article is too old/.test(reason)) throw new Error(reason);
+          if (limit - calls < 4 || /volatile|article is too old/.test(reason)) throw new Error(reason);
           trace.push({ role: 'revise', reason });
           draft = await call(
             'rewrite',
@@ -225,13 +242,32 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
       .slice(0, 4)
       .map((a) => excerpt(byUrl.get(a.url))),
   }));
-  const { keep } = selection.parse(await call('chief', chief, { today, candidates }));
-  if (keep.some((i) => !pool[i])) throw new Error('Editor selected unknown candidate');
-  const selected = new Set(keep);
-  pool.forEach((item, i) => {
-    if (!selected.has(i)) rejected.push({ story: item.draft.story, reason: 'Not selected by final editor' });
+  const audience = candidates.map(({ id, draft }) => ({
+    id,
+    draft,
+    citations: pool[id].reviewEvidence.map(({ index, evidence }) => ({
+      outlet: pool[id].coverage[index].outlet,
+      evidence,
+    })),
+  }));
+  const verdict = audienceVerdict.parse(await call('audience', audienceTask, { today, audience }));
+  if (Object.values(verdict).some((ids) => ids.some((id) => !pool[id])))
+    throw new Error('Audience editor selected unknown candidate');
+  const approved = candidates.filter(({ id, draft }) => {
+    const failed = Object.keys(verdict).filter((key) => !verdict[key].includes(id));
+    if (failed.length) rejected.push({ story: draft.story, reason: `Audience: ${failed.join(', ')}` });
+    return !failed.length;
   });
-  const pack = [...selected].map((i) => pool[i]);
+  if (!approved.length) return { pack: [], calls, trace, rejected };
+  const { keep } = selection.parse(
+    await call('chief', chief, { today, candidates: approved.map((c, id) => ({ ...c, id })) }),
+  );
+  if (keep.some((i) => !approved[i])) throw new Error('Editor selected unapproved candidate');
+  const selected = new Set(keep.map((i) => approved[i].id));
+  approved.forEach(({ draft, id }) => {
+    if (!selected.has(id)) rejected.push({ story: draft.story, reason: 'Not selected by final editor' });
+  });
+  const pack = [...selected].map((i) => ({ ...pool[i], audienceApproved: true }));
   if (pack.length) previewSchema.parse(pack);
   return { pack, calls, trace, rejected };
 }

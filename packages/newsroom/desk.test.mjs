@@ -57,12 +57,40 @@ const responses = [
   },
   { keep: [0] },
 ];
-const run = (answers, options = {}) =>
-  runDesk({ clusters, articles, now, limit: 5, ask: async () => answers.shift(), ...options });
+const approval = (ids) => ({ recognizable: ids, central: ids, fairOptions: ids, corroborated: ids });
+const run = (answers, { ask = async () => answers.shift(), audience = approval, ...options } = {}) =>
+  runDesk({
+    clusters,
+    articles,
+    now,
+    limit: 6,
+    ...options,
+    ask: (task, data) => (data.audience ? audience(data.audience.map((item) => item.id)) : ask(task, data)),
+  });
+
+test('every audience criterion is mandatory even for previously accepted stories', async () => {
+  const { pack } = await run([...responses]);
+  for (const key of Object.keys(approval([]))) {
+    const result = await run([{ keep: [0] }], {
+      prior: pack,
+      audience: (ids) => ({ ...approval(ids), [key]: [] }),
+    });
+    assert.equal(result.pack.length, 0);
+    assert.match(result.rejected[0].reason, new RegExp(key));
+  }
+});
+
+test('equivalent wording requires two real supporting excerpts and audience confirmation', async () => {
+  const paraphrase = { ...draft, options: ['Train station', ...draft.options.slice(1)] };
+  const { pack } = await run([...responses.slice(0, 2), paraphrase, ...responses.slice(3)]);
+  assert.equal((await buildPack(pack, articles, now)).length, 1);
+  const edited = articles.map((a, i) => (i === 0 ? { ...a, summary: 'Correction published.' } : a));
+  assert.deepEqual(await buildPack(pack, edited, now), []);
+});
 
 test('desk researches a near miss, corroborates, writes, blind checks and assembles only a preview', async () => {
   const result = await run([...responses]);
-  assert.equal(result.calls, 5);
+  assert.equal(result.calls, 6);
   assert.equal(previewSchema.parse(result.pack).length, 1);
   const pack = await buildPack(result.pack, articles, now);
   assert.equal(pack.length, 1);
@@ -89,7 +117,7 @@ test('rolling candidates retain blind citations and fail if one source edits its
 });
 
 test('agents cannot manufacture coverage or force a vetoed story through', async () => {
-  const weak = await run([responses[0], { sources: [0, 1, 2, 3, 3], development: 'Opened' }]);
+  const weak = await run([responses[0], { sources: [0, 1, 1], development: 'Opened' }]);
   assert.equal(weak.pack.length, 0);
   assert.equal(weak.calls, 2);
   assert.equal((await run([...responses.slice(0, 4), { keep: [] }])).pack.length, 0);
@@ -110,19 +138,19 @@ test('one malformed assignment can retry inside the budget, never an editorial v
     if (++attempts === 1) throw new Error('Malformed model response');
     return replies.shift();
   };
-  const result = await run([], { limit: 6, ask });
-  assert.equal(result.calls, 6);
+  const result = await run([], { limit: 7, ask });
+  assert.equal(result.calls, 7);
   assert.equal(result.pack.length, 1);
   attempts = 0;
-  await assert.rejects(run([], { limit: 5, ask }), /Malformed model/);
+  await assert.rejects(run([], { limit: 6, ask }), /Malformed model/);
   assert.equal(attempts, 1);
 });
 
 test('one targeted rewrite is blind checked, budgeted and logged before chief selection', async () => {
   const flawed = { ...draft, question: 'Where did the new rail station open yesterday?' };
   const replies = [...responses.slice(0, 2), flawed, ...responses.slice(2)];
-  const result = await run(replies, { limit: 6 });
-  assert.equal(result.calls, 6);
+  const result = await run(replies, { limit: 7 });
+  assert.equal(result.calls, 7);
   assert.match(result.trace.find((t) => t.role === 'revise').reason, /contains the correct answer/);
   assert.equal(result.pack[0].draft.question, draft.question);
   const tight = await run([...responses.slice(0, 2), flawed]);
@@ -169,7 +197,7 @@ test('ongoing emergency evacuations cannot become a game even if an editor sugge
 test('desk skips known stories and reserves the final editorial call', async () => {
   const { pack } = await run([...responses]);
   const next = await run([{ keep: [0] }], { prior: pack });
-  assert.equal(next.calls, 1);
+  assert.equal(next.calls, 2);
   assert.equal(next.pack.length, 1);
   await assert.rejects(run([], { limit: 4 }), /budget/);
 });

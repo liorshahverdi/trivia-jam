@@ -193,6 +193,14 @@ export function assess(items, now = new Date()) {
   return scoreCoverage([...unique.values()], now);
 }
 
+export const MIN_REACH = 68;
+// Smaller clusters need stronger mainstream reach. More outlets cannot compensate for a single wire.
+export function hasReach({ outlets, origins, segments, mainstream, score }) {
+  if (segments < 2 || mainstream < 2 || score < MIN_REACH) return false;
+  if (mainstream >= 3) return outlets >= 3 && origins >= 2;
+  return origins >= 3 && outlets >= (segments >= 3 ? 4 : 5);
+}
+
 // Also used for editor-curated clusters enriched with independent web reporting.
 export function scoreCoverage(articles, now = new Date()) {
   const count = (key) => new Set(articles.map((a) => a[key])).size;
@@ -206,13 +214,13 @@ export function scoreCoverage(articles, now = new Date()) {
   const latest = Math.max(...dates);
   // Coverage proxy only: do not pretend we measured searches or audience size.
   const score = Math.round(
-    Math.min(30, origins * 6) +
-      Math.min(25, mainstream * 6) +
-      Math.min(15, segments * 5) +
-      Math.min(15, outlets * 2) +
-      Math.min(10, ((latest - Math.min(...dates)) / day) * 5) +
+    Math.min(30, origins * 9) +
+      Math.min(30, mainstream * 10) +
+      Math.min(15, segments * 6) +
+      Math.min(15, outlets * 3) +
+      Math.min(5, ((latest - Math.min(...dates)) / day) * 2.5) +
       5 * (1 - (now - latest) / (7 * day)),
   );
-  const eligible = outlets >= 5 && origins >= 3 && mainstream >= 2 && segments >= 2 && score >= 70;
+  const eligible = hasReach({ outlets, origins, segments, mainstream, score });
   return { score, eligible, outlets, origins, segments, mainstream, articles };
 }

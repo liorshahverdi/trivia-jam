@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { hasReach, MIN_REACH } from './scout.mjs';
 
 const text = (max) => z.string().trim().min(1).max(max);
 export const draftSchema = z
@@ -29,21 +30,25 @@ const evidence = z.object({
 export const candidateSchema = z
   .object({
     draft: draftSchema,
-    coverage: z.array(evidence).min(5),
-    score: z.number().min(70).max(100),
+    coverage: z.array(evidence).min(3),
+    score: z.number().min(MIN_REACH).max(100),
   })
-  .superRefine(({ coverage }, ctx) => {
+  .superRefine(({ coverage, score }, ctx) => {
     const distinct = (key, rows = coverage) => new Set(rows.map((a) => a[key])).size;
     const detail = coverage.filter((a) => a.supportsDetail);
     if (
-      distinct('outlet') < 5 ||
-      distinct('url') < 5 ||
-      distinct('origin') < 3 ||
-      distinct('segment') < 2 ||
-      distinct(
-        'outlet',
-        coverage.filter((a) => ['national', 'broadcast', 'world'].includes(a.segment)),
-      ) < 2 ||
+      distinct('url') !== coverage.length ||
+      distinct('outlet') !== coverage.length ||
+      !hasReach({
+        score,
+        outlets: coverage.length,
+        origins: distinct('origin'),
+        segments: distinct('segment'),
+        mainstream: distinct(
+          'outlet',
+          coverage.filter((a) => ['national', 'broadcast', 'world'].includes(a.segment)),
+        ),
+      }) ||
       distinct('origin', detail) < 2 ||
       distinct('outlet', detail) < 2 ||
       distinct('url', detail) < 2
@@ -59,6 +64,7 @@ export const previewSchema = z
   .array(
     candidateSchema.safeExtend({
       approvedBy: z.literal(''),
+      audienceApproved: z.literal(true).optional(),
       reviewEvidence: citations.optional(),
       reviewNote: z.string().max(1600).optional(),
     }),

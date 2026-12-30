@@ -84,6 +84,8 @@ export interface RefreshCurrentEventsJsonDeps {
   maxDynamicQuestions?: number;
   maxRetainedAgeDays?: number;
   refreshExpiringWithinDays?: number;
+  /** Exact source passages supporting equivalent wording after newsroom review. */
+  reviewedExcerpts?: ReadonlyMap<string, string>;
   /** Question ids to drop (defaults to packages/shared/src/question-blocklist.json). */
   blocklist?: ReadonlySet<string>;
 }
@@ -331,13 +333,13 @@ function hasUnderspecifiedReference(question: string): boolean {
 
 function hasUnsafeCurrentEventsSubject(text: string): boolean {
   const normalized = normalizeTextForSupport(text);
-  return /\b(war|battle|battles|conflict|conflicts|congo|rwanda|strike|strikes|missile|russia|ukraine|israel|iran|trump|death|deaths|dead|deadly|kill|kills|killed|shooting|crime|earthquake|earthquakes|evacuations?|wildfires?|heatwave|religion|bible|schools?|child marriage|sierra leone|rescuers|survivors|devastating|detention|immigrant|bankruptcy)\b/.test(normalized);
+  return /\b(death|deaths|dead|deadly|kill|kills|killed|shootings?|murders?|terror|terrorist|rape|suicide|genocide|porn|sex|massacre|casualties|wounded|earthquakes?|evacuations?|wildfires?|child marriage|rescuers|survivors|devastating)\b/.test(normalized);
 }
 
 export function isSafeArticleForTrivia(article: NewsArticle): boolean {
   const text = [article.title, article.description ?? '', article.sourceName ?? ''].join(' ');
   if (hasUnsafeCurrentEventsSubject(text)) return false;
-  return !/\b(review|opinion|editorial|recap|rumor|rumour|ranked|ranking|blog|lawsuit|scandal|sanction|sanctions|smuggling|epstein)\b/.test(normalizeTextForSupport(text));
+  return !/\b(review|opinion|editorial|recap|rumor|rumour|ranked|ranking|blog|scandal|smuggling|epstein)\b/.test(normalizeTextForSupport(text));
 }
 
 function isQuestionSupportedBySource(question: StaticCurrentEventQuestion, articles: NewsArticle[]): boolean {
@@ -692,7 +694,11 @@ export async function refreshCurrentEventsJson(
     const accepted: StoredStaticCurrentEventQuestion[] = [];
     for (const question of generated) {
       if (!validateStaticCurrentEventQuestion(question, now).valid) continue;
-      if (!isQuestionSupportedBySource(question, articles)) continue;
+      if (!isQuestionSupportedBySource(question, articles)) {
+        const excerpt = deps.reviewedExcerpts?.get(question.id);
+        if (!excerpt || excerpt.length < 8 || !articles.some(a => a.url === question.sourceUrl &&
+          (a.title.includes(excerpt) || a.description?.includes(excerpt)))) continue;
+      }
       if (!hasUniqueQuestionText(question, preferredExisting)) continue;
       if (!hasUniqueQuestionText(question, accepted)) continue;
       accepted.push(toStoredQuestion(question, now));
