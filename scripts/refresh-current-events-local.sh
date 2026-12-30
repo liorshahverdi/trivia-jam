@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_DIR="${TRIVIA_JAM_REPO_DIR:-/home/lior/projects/trivia-jam}"
+# A legacy scheduler must not compete with scripts/newsroom-cron.sh after upgrading.
+if [[ ${TRIVIA_JAM_LEGACY_PUBLISH:-0} != 1 ]]; then
+  echo 'Legacy publisher disabled. See docs/dynamic-current-events.md for migration.'
+  exit 0
+fi
+REPO_DIR="${TRIVIA_JAM_REPO_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 BRANCH="${TRIVIA_JAM_BRANCH:-main}"
 REMOTE="${TRIVIA_JAM_REMOTE:-origin}"
 

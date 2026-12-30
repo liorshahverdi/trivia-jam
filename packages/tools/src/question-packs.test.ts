@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { MIN_QUESTIONS_PER_CATEGORY } from '@trivia-jam/shared';
 
 const QUESTION_DIR = new URL('../../shared/src/questions/', import.meta.url);
-const MIN_QUESTIONS_PER_CATEGORY = 20;
 const DIFFICULTIES = new Set(['easy', 'medium', 'hard']);
-const CURRENT_EVENTS_UNSAFE_PATTERN = /\b(killed|murder|death|deadly|war|terror|terrorist|rape|suicide|shooting|genocide|porn|sex)\b/i;
+const CURRENT_EVENTS_UNSAFE_PATTERN = /\b(killed|murder|death|deadly|terror|terrorist|rape|suicide|shooting|genocide|porn|sex)\b/i;
 
 interface QuestionRecord {
   id?: unknown;

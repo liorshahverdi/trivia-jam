@@ -5,6 +5,7 @@ export const MIN_PLAYERS = 1;
 export const MAX_PLAYERS = 20;
 export const MAX_NAME_LENGTH = 20;
 export const QUESTIONS_PER_GAME = 10;
+export const MIN_QUESTIONS_PER_CATEGORY = 20;
 
 export const QUESTION_TIME_SECONDS = 20;
 export const COUNTDOWN_SECONDS = 3;

@@ -1,0 +1,34 @@
+name: Current Events freshness
+on:
+  schedule:
+    - cron: '47 2,8,14,20 * * *'
+  workflow_dispatch:
+
+# Independent of deploy.yml: Render waits for CI before loading the new bank.
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.repository == 'liorshahverdi/trivia-jam' || vars.NEWS_SERVER_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check main CI and Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result=$(gh run list --workflow deploy.yml --branch main --commit "$(git rev-parse HEAD)" --event push --limit 1 --json conclusion --jq '.[0].conclusion')
+          [[ "$result" == success ]] || { echo "Main CI/deploy not successful: ${result:-missing or pending}"; exit 1; }
+      - name: Compare live game pack with main and check freshness
+        if: always()
+        env:
+          NEWS_SERVER_URL: ${{ vars.NEWS_SERVER_URL || 'https://trivia-jam.onrender.com' }}
+        run: node packages/newsroom/monitor.mjs verify

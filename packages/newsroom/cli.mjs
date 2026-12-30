@@ -1,9 +1,13 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { isSafeArticleForTrivia } from '../tools/src/current-events-static.ts';
 import { discover, rank } from './scout.mjs';
-import { checkAccess, modelClient } from './editor.mjs';
+import { modelClient } from './local-model.mjs';
 import { runDesk } from './desk.mjs';
 import { previewSchema } from './schema.mjs';
 import { buildPack } from './pack.mjs';
+import { mergePack } from './publish.mjs';
+
+const bank = 'packages/shared/src/questions/current-events.json';
 
 const dir = '.newsroom';
 async function cached(name) {
@@ -20,12 +24,12 @@ async function save(name, content) {
   await rename(`${path}.tmp`, path);
 }
 async function run(command) {
-  if (!['scan', 'draft'].includes(command)) throw new Error('Use npm run newsroom -- scan or draft');
+  if (!['scan', 'draft', 'stage'].includes(command))
+    throw new Error('Use npm run newsroom -- scan, draft or stage');
   await mkdir(dir, { recursive: true });
-  if (command === 'draft') {
+  if (command !== 'scan') {
     for (const name of ['current-events', 'editorial-log', 'evidence'])
       await rm(`${dir}/${name}.json`, { force: true });
-    await checkAccess(process.env);
   }
   const { articles, errors } = await discover();
   const now = new Date();
@@ -34,7 +38,10 @@ async function run(command) {
     const age = now - Date.parse(a.publishedAt);
     return age >= 0 && age < 7 * 86400000;
   });
-  const clusters = rank(retained, now);
+  const suitable = retained.filter((article) =>
+    isSafeArticleForTrivia({ ...article, description: article.summary }),
+  );
+  const clusters = rank(suitable, now);
   const qualified = clusters.filter((c) => c.eligible);
   await save('history', retained);
   await save('report', { errors, qualified, nearMisses: clusters.filter((c) => !c.eligible).slice(0, 10) });
@@ -43,19 +50,19 @@ async function run(command) {
   if (command === 'scan') return;
   const ask = modelClient(process.env);
   const prior = previewSchema.parse(await cached('rolling'));
-  const live = JSON.parse(await readFile('packages/shared/src/questions/current-events.json', 'utf8'));
+  const live = JSON.parse(await readFile(bank, 'utf8'));
   const { pack, trace, rejected, calls } = await runDesk({
     clusters,
-    articles: retained,
+    articles: suitable,
     prior,
     live,
     ask,
     now,
-    limit: Number(process.env.NEWS_MAX_CALLS),
+    limit: Number(process.env.NEWS_MAX_CALLS ?? 17),
   });
-  const questions = await buildPack(pack, retained, now);
+  const excluded = [];
+  const questions = await buildPack(pack, suitable, now, undefined, excluded);
   const accepted = pack.filter((item) => questions.some((q) => q.question === item.draft.question));
-  const excluded = pack.filter((item) => !accepted.includes(item)).map((item) => item.draft.story);
   await save('editorial-log', {
     calls,
     trace,
@@ -71,10 +78,17 @@ async function run(command) {
   await save('evidence', accepted);
   await save('current-events', questions);
   console.log({ preview: questions.length, rejected: rejected.length, calls });
+  if (command === 'stage') {
+    const result = mergePack(live, questions, now);
+    if (!result) return console.log('No safe update yet. Keeping the current bank.');
+    await writeFile(`${bank}.tmp`, JSON.stringify(result.questions, null, 2) + '\n');
+    await rename(`${bank}.tmp`, bank);
+    console.log({ added: result.added, removed: result.removed, total: result.questions.length });
+  }
 }
 try {
   await run(process.argv[2]);
 } catch (error) {
   console.error(error.message);
-  process.exitCode = 1;
+  process.exitCode = error.code === 'MODEL_BUSY' ? 75 : 1;
 }

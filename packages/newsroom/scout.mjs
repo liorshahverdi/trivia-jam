@@ -1,6 +1,9 @@
 import Parser from 'rss-parser';
 
 // Publisher families, not feed counts, determine reach. Never follow article links.
+// Section feeds retain stories that have already rolled off the front page.
+const sections = (outlet, segment, base, names, suffix = '') =>
+  names.split(' ').map((name) => [outlet, segment, base + name + suffix]);
 const feeds = [
   ['BBC', 'world', 'https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml'],
   ['BBC', 'world', 'https://feeds.bbci.co.uk/news/world/rss.xml'],
@@ -22,6 +25,75 @@ const feeds = [
   ['NYT', 'national', 'https://rss.nytimes.com/services/xml/rss/nyt/Movies.xml'],
   ['Verge', 'technology', 'https://www.theverge.com/rss/index.xml'],
   ['ESPN', 'sports', 'https://www.espn.com/espn/rss/news'],
+  ...sections(
+    'BBC',
+    'world',
+    'https://feeds.bbci.co.uk/news/',
+    'business technology science_and_environment entertainment_and_arts health world/asia world/europe world/latin_america',
+    '/rss.xml',
+  ),
+  ...sections(
+    'NYT',
+    'national',
+    'https://rss.nytimes.com/services/xml/rss/nyt/',
+    'World Business Technology Science Arts Health Climate',
+    '.xml',
+  ),
+  ...sections('NPR', 'national', 'https://feeds.npr.org/', '1003 1004 1006 1007 1008 1019', '/rss.xml'),
+  ...sections(
+    'CBS',
+    'broadcast',
+    'https://www.cbsnews.com/latest/rss/',
+    'world us moneywatch technology entertainment',
+  ),
+  ...sections('NBC', 'broadcast', 'https://feeds.nbcnews.com/nbcnews/public/', 'world business'),
+  ...sections(
+    'Guardian',
+    'world',
+    'https://www.theguardian.com/',
+    'business technology culture sport film tv-and-radio music environment',
+    '/rss',
+  ),
+  ['ABC', 'broadcast', 'https://abcnews.go.com/abcnews/usheadlines'],
+  ['CBC', 'world', 'https://www.cbc.ca/webfeed/rss/rss-world'],
+  ['CBC', 'world', 'https://www.cbc.ca/webfeed/rss/rss-technology'],
+  ['DW', 'world', 'https://rss.dw.com/rdf/rss-en-world'],
+  ['Al Jazeera', 'world', 'https://www.aljazeera.com/xml/rss/all.xml'],
+  ['Independent', 'world', 'https://www.independent.co.uk/news/world/rss'],
+  ['Independent', 'world', 'https://www.independent.co.uk/news/world/americas/rss'],
+  ['Sky News', 'world', 'https://feeds.skynews.com/feeds/rss/world.xml'],
+  ['France 24', 'world', 'https://www.france24.com/en/rss'],
+  ['Time', 'national', 'https://time.com/feed/'],
+  ['LA Times', 'national', 'https://www.latimes.com/world-nation/rss2.0.xml'],
+  ['Space.com', 'science', 'https://www.space.com/feeds/all'],
+  ...sections(
+    'CNBC',
+    'business',
+    'https://www.cnbc.com/id/',
+    '19854910 100727362 10000664',
+    '/device/rss/rss.html',
+  ),
+  ...sections('CBC', 'world', 'https://www.cbc.ca/webfeed/rss/rss-', 'arts business'),
+  ...sections(
+    'LA Times',
+    'national',
+    'https://www.latimes.com/',
+    'entertainment-arts business science',
+    '/rss2.0.xml',
+  ),
+  ...sections(
+    'Independent',
+    'world',
+    'https://www.independent.co.uk/',
+    'news/world/europe news/business news/science tech arts-entertainment',
+    '/rss',
+  ),
+  ...sections('Sky News', 'world', 'https://feeds.skynews.com/feeds/rss/', 'business technology', '.xml'),
+  ...sections('SCMP', 'world', 'https://www.scmp.com/rss/', '4 91', '/feed'),
+  ['CNA', 'world', 'https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6311'],
+  ['Euronews', 'world', 'https://www.euronews.com/rss?level=theme&name=news'],
+  ['Wired', 'technology', 'https://www.wired.com/feed/rss'],
+  ['Verge', 'technology', 'https://www.theverge.com/rss/tech/index.xml'],
 ];
 const parser = new Parser();
 const day = 86400000;
@@ -55,7 +127,9 @@ export async function discover() {
             ? 'AP'
             : /\bReuters\b/i.test(credit)
               ? 'Reuters'
-              : outlet;
+              : /\b(AFP|Agence France-Presse)\b/.test(credit)
+                ? 'AFP'
+                : outlet;
           return [
             {
               outlet,
@@ -119,6 +193,14 @@ export function assess(items, now = new Date()) {
   return scoreCoverage([...unique.values()], now);
 }
 
+export const MIN_REACH = 68;
+// Smaller clusters need stronger mainstream reach. More outlets cannot compensate for a single wire.
+export function hasReach({ outlets, origins, segments, mainstream, score }) {
+  if (segments < 2 || mainstream < 2 || score < MIN_REACH) return false;
+  if (mainstream >= 3) return outlets >= 3 && origins >= 2;
+  return origins >= 3 && outlets >= (segments >= 3 ? 4 : 5);
+}
+
 // Also used for editor-curated clusters enriched with independent web reporting.
 export function scoreCoverage(articles, now = new Date()) {
   const count = (key) => new Set(articles.map((a) => a[key])).size;
@@ -132,13 +214,13 @@ export function scoreCoverage(articles, now = new Date()) {
   const latest = Math.max(...dates);
   // Coverage proxy only: do not pretend we measured searches or audience size.
   const score = Math.round(
-    Math.min(30, origins * 6) +
-      Math.min(25, mainstream * 6) +
-      Math.min(15, segments * 5) +
-      Math.min(15, outlets * 2) +
-      Math.min(10, ((latest - Math.min(...dates)) / day) * 5) +
+    Math.min(30, origins * 9) +
+      Math.min(30, mainstream * 10) +
+      Math.min(15, segments * 6) +
+      Math.min(15, outlets * 3) +
+      Math.min(5, ((latest - Math.min(...dates)) / day) * 2.5) +
       5 * (1 - (now - latest) / (7 * day)),
   );
-  const eligible = outlets >= 5 && origins >= 3 && mainstream >= 2 && segments >= 2 && score >= 70;
+  const eligible = hasReach({ outlets, origins, segments, mainstream, score });
   return { score, eligible, outlets, origins, segments, mainstream, articles };
 }
