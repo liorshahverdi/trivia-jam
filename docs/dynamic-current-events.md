@@ -2,6 +2,20 @@
 
 Trivia Jam treats `current-events` differently from evergreen trivia categories.
 
+## Scheduled editorial desk (opt-in, review only)
+
+`.github/workflows/newsroom.yml` runs every six hours on the default branch. It needs only read access. By default it scans public RSS and produces a coverage report without model calls. It does not change the game, replace the existing local job, push commits or deploy. Do not run both as publishing pipelines: the existing local refresh can replace reviewed content on a later run.
+
+1. After merging, run `gh secret set NEWS_API_KEY` from this repo and enter the OpenAI key at the private prompt. No key goes in Git, build output or the client.
+2. Run `gh workflow run newsroom.yml -f draft=true` for a single trial. The configured model is `6.2-sol` and the cap is 17 completions per run. The workflow checks model access first and stops on failure, without falling back. The model must support Chat Completions, JSON object responses and `max_completion_tokens`. If needed, set repository variables `NEWS_MODEL` and `NEWS_MAX_CALLS` (5–60). The metadata check is not a completion. Each run uses up to two desk calls plus three calls per new story; at 17 that is five new stories per run. This limits requests, **not dollars**. Set billing limits with the provider.
+3. Inspect the `editorial-review` artifact. Only after a successful trial, enable recurring drafting with `gh variable set NEWS_SCHEDULE_DRAFTS --body true`. Set it to `false` to return to scan-only. At four runs per day, the default maximum is 68 completions/day. Feed history and the rolling shortlist are cached on a best-effort basis for reuse; the artifacts expire after seven days.
+
+The assignment editor chooses major broadly covered developments and submits search terms. The reporting agent selects matching reports from a rolling seven-day RSS index (not unrestricted web browsing). A candidate needs five outlets, three estimated reporting origins, two mainstream publishers, two audience segments and a coverage score of 70. Repeated bylines, wire credits and copy similarity are estimates, not proof of independence. A writer tests the headline rather than a side detail, leaving any humor to the reveal. A separate blind call solves the question and must provide exact excerpts from two reporting origins. The final editor checks the explanation, eliminates duplicates and chooses up to 15 stories. These are separate calls to one model, not independent human fact checks. Treat the evidence as review material, not a guarantee of accuracy.
+
+The resulting questions pass through `refreshCurrentEventsJson` with an in-memory writer, retaining the existing subject restrictions, option-quality and source-support checks, ranking, rotation and expiry. The desk also checks the blocklist before export. Nothing is padded with fixtures. If nothing passes, the artifact has no question pack. Local commands: `npm run newsroom -- scan`, `npm run test:newsroom`, or `npm run newsroom -- draft` with `NEWS_BASE_URL=https://api.openai.com/v1`, `NEWS_API_KEY`, `NEWS_MODEL` and `NEWS_MAX_CALLS` in the environment. Local outputs live under ignored `.newsroom/`.
+
+**Playtest and release:** `current-events.json` is a proposed standalone pack of up to 15 questions, not an automatic replacement for the live inventory. In a disposable worktree, run `npm ci && npm run build -w packages/shared`, copy the artifact's `current-events.json` to `packages/shared/dist/questions/current-events.json`, then `npm run dev` and select Current Events. Rebuilding shared restores the committed pack. Review `evidence.json` and `editorial-log.json` before deciding whether to promote the pack through a normal reviewed Git change to `packages/shared/src/questions/current-events.json`. The artifact also includes `report.json` for coverage diagnostics. Do not commit raw RSS history or evidence excerpts.
+
 ## GitHub Pages behavior
 
 GitHub Pages cannot run a Node crawler, database, local LLM, or secret-backed generation at request time. For a zero-cost static demo, the refresh happens on an always-on local machine and pushes an updated static question pack to GitHub.

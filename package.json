@@ -11,11 +11,15 @@
     "dev": "concurrently \"npm run dev -w packages/server\" \"npm run dev -w packages/client\"",
     "build": "npm run build -w packages/shared && npm run build -w packages/server && npm run build -w packages/client",
     "crawl": "npm run crawl -w packages/tools --",
-    "test": "npm run test -w packages/server && npm run test -w packages/client && npm run test -w packages/tools",
+    "newsroom": "tsx packages/newsroom/cli.mjs",
+    "test:newsroom": "tsx --test packages/newsroom/*.test.mjs",
+    "test": "npm run test -w packages/server && npm run test -w packages/client && npm run test -w packages/tools && npm run test:newsroom",
     "typecheck": "npm run build -w packages/shared && tsc --noEmit -p packages/server && tsc --noEmit -p packages/client && tsc --noEmit -p packages/tools"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",
-    "typescript": "^5.7.0"
+    "rss-parser": "^3.13.0",
+    "typescript": "^5.7.0",
+    "zod": "^4.6.7"
   }
 }

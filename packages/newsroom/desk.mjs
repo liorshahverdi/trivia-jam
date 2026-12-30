@@ -1,0 +1,135 @@
+import { z } from 'zod';
+import { candidate } from './editor.mjs';
+import { assess } from './scout.mjs';
+import { previewSchema } from './schema.mjs';
+
+const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Avoid redundant events, gossip and niche updates. Pick up to capacity from leads. For each, issue a short search query with distinctive names and event keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
+const research = `You are the reporting desk. Read the search results. Return only the zero-based indices of reports about the SAME specific development as the lead, with one report per outlet. Exclude unrelated events, speculation, conflicting facts, corrections superseding the story and syndicated duplicates. Identify the central change independently reported by multiple sources, not a side detail. Return {"sources":[0,1,2,3,4],"development":"what changed"} or reject.`;
+const chief = `As final editor, select a varied, news-first weekly edition. Verify question, answer AND explanation against the supporting excerpts. Reject anything unsupported, misleading, stale, insensitive or ambiguous. Require direct recall of the main development rather than jokes, nicknames, incidental numbers or background trivia. Keep humor in the reveal only when appropriate. Avoid duplicate events and heavy repetition of people. Prefer major US and international news over sports and entertainment. Return {"keep":[zero-based indices in priority order]} with at most 15 entries; never pad. Empty is allowed.`;
+const index = z.number().int().nonnegative();
+const plan = z.object({
+  assignments: z.array(z.object({ id: index, query: z.string().trim().min(2).max(120) })).max(20),
+});
+const evidence = z.object({
+  sources: z.array(index).min(5).max(16),
+  development: z.string().trim().min(4).max(320),
+});
+const selection = z.object({ keep: z.array(index).max(15) });
+const excerpt = ({ title, summary, outlet, origin, publishedAt }) => ({
+  title,
+  summary,
+  outlet,
+  origin,
+  publishedAt,
+});
+
+// The model can search the ingested feed corpus, not issue arbitrary network requests.
+function search(query, lead, articles) {
+  const terms = new Set(query.toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? []);
+  const matches = articles
+    .map((a) => {
+      const words = new Set(`${a.title} ${a.summary}`.toLowerCase().match(/[\p{L}\d]+/gu));
+      return { a, hits: [...terms].filter((t) => words.has(t)).length };
+    })
+    .filter((m) => m.hits >= 2)
+    .sort((a, b) => b.hits - a.hits);
+  return [...new Map([...lead.articles, ...matches.map((m) => m.a)].map((a) => [a.url, a])).values()].slice(
+    0,
+    24,
+  );
+}
+
+export async function runDesk({ clusters, articles, ask, limit, now = new Date(), prior = [], live = [] }) {
+  if (!Number.isInteger(limit) || limit < 5 || limit > 60)
+    throw new Error('Set a per-run budget of 5–60 calls');
+  const today = now.toISOString().slice(0, 10);
+  const trace = [],
+    rejected = [];
+  const byUrl = new Map(articles.map((a) => [a.url, a]));
+  const seen = new Set(live.map((i) => i.sourceUrl));
+  const pool = [];
+  for (const item of prior) {
+    const age = Date.parse(today) - Date.parse(item.draft.eventDate);
+    if (age < 0 || age >= 7 * 86400000 || item.coverage.some((a) => seen.has(a.url))) continue;
+    if (!item.coverage.every((a) => byUrl.has(a.url))) continue;
+    pool.push(item);
+    for (const a of item.coverage) seen.add(a.url);
+  }
+  const leads = clusters
+    .filter((c) => c.outlets >= 3 && !c.articles.some((a) => seen.has(a.url)))
+    .slice(0, 40);
+  let calls = 0;
+  const call = async (role, task, data) => {
+    if (calls >= limit) throw new Error('Editorial budget exhausted');
+    calls++;
+    trace.push({ role, call: calls });
+    return ask(task, data);
+  };
+  const capacity = Math.min(15, Math.floor((limit - 2) / 3));
+  const assignments = leads.length
+    ? plan.parse(
+        await call('assign', assignment, {
+          today,
+          capacity,
+          existing: pool.map((i) => i.draft.story),
+          leads: leads.map((c, id) => ({
+            id,
+            outlets: c.outlets,
+            score: c.score,
+            headlines: c.articles.slice(0, 3).map((a) => a.title),
+          })),
+        }),
+      ).assignments
+    : [];
+  const attempted = new Set();
+  for (const { id, query } of assignments) {
+    if (attempted.size >= capacity || calls + 4 > limit) break;
+    const lead = leads[id];
+    if (!lead || attempted.has(id) || lead.articles.some((a) => seen.has(a.url))) continue;
+    attempted.add(id);
+    const results = search(query, lead, articles);
+    trace.push({ role: 'search', query, matches: results.length, lead: lead.articles[0].title });
+    try {
+      const found = evidence.parse(
+        await call('research', research, {
+          today,
+          lead: lead.articles[0].title,
+          results: results.map(excerpt),
+        }),
+      );
+      const refs = [...new Set(found.sources)].map((i) => results[i]);
+      if (
+        refs.some((a) => !a || seen.has(a.url)) ||
+        !refs.some((a) => lead.articles.some((source) => source.url === a.url))
+      )
+        throw new Error('Invalid or repeated source selection');
+      const cluster = assess(refs, now);
+      const item = await candidate(
+        cluster,
+        (task, data) => call(data.draft ? 'verify' : 'write', task, data),
+        now,
+        found.development,
+      );
+      pool.push(item);
+      for (const a of item.coverage) seen.add(a.url);
+    } catch (error) {
+      if (/^Model HTTP|^Malformed model|^Editorial budget/.test(error.message)) throw error;
+      rejected.push({ story: lead.articles[0].title, reason: error.message });
+    }
+  }
+  if (!pool.length) return { pack: [], calls, trace, rejected };
+  const candidates = pool.map(({ draft, coverage, score }, id) => ({
+    id,
+    draft,
+    score,
+    reports: coverage
+      .filter((a) => a.supportsDetail)
+      .slice(0, 4)
+      .map((a) => excerpt(byUrl.get(a.url))),
+  }));
+  const { keep } = selection.parse(await call('chief', chief, { today, candidates }));
+  if (keep.some((i) => !pool[i])) throw new Error('Editor selected unknown candidate');
+  const pack = [...new Set(keep)].map((i) => pool[i]);
+  if (pack.length) previewSchema.parse(pack);
+  return { pack, calls, trace, rejected };
+}

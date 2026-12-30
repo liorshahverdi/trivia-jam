@@ -1,0 +1,144 @@
+import Parser from 'rss-parser';
+
+// Publisher families, not feed counts, determine reach. Never follow article links.
+const feeds = [
+  ['BBC', 'world', 'https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml'],
+  ['BBC', 'world', 'https://feeds.bbci.co.uk/news/world/rss.xml'],
+  ['NPR', 'national', 'https://feeds.npr.org/1001/rss.xml'],
+  ['Guardian', 'world', 'https://www.theguardian.com/us-news/rss'],
+  ['Guardian', 'world', 'https://www.theguardian.com/world/rss'],
+  ['NYT', 'national', 'https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml'],
+  ['NYT', 'national', 'https://rss.nytimes.com/services/xml/rss/nyt/US.xml'],
+  ['ABC', 'broadcast', 'https://abcnews.go.com/abcnews/topstories'],
+  ['CBS', 'broadcast', 'https://www.cbsnews.com/latest/rss/main'],
+  ['NBC', 'broadcast', 'https://feeds.nbcnews.com/nbcnews/public/news'],
+  ['Fox', 'broadcast', 'https://moxie.foxnews.com/google-publisher/latest.xml'],
+  ['PBS', 'broadcast', 'https://www.pbs.org/newshour/feeds/rss/headlines'],
+  ['CNBC', 'business', 'https://www.cnbc.com/id/100003114/device/rss/rss.html'],
+  ['Variety', 'culture', 'https://variety.com/feed/'],
+  ['Deadline', 'culture', 'https://deadline.com/feed/'],
+  ['Spaceflight Now', 'science', 'https://spaceflightnow.com/feed/'],
+  ['Guardian', 'world', 'https://www.theguardian.com/science/rss'],
+  ['NYT', 'national', 'https://rss.nytimes.com/services/xml/rss/nyt/Movies.xml'],
+  ['Verge', 'technology', 'https://www.theverge.com/rss/index.xml'],
+  ['ESPN', 'sports', 'https://www.espn.com/espn/rss/news'],
+];
+const parser = new Parser();
+const day = 86400000;
+const stop = new Set(
+  'the a an to in of for that after over before and with from about what when says how why who new live news updates this they more will his her was are has have had its into out not could than'.split(
+    ' ',
+  ),
+);
+const words = (text) =>
+  new Set((text.toLowerCase().match(/[\p{L}\d]+/gu) ?? []).filter((w) => w.length > 1 && !stop.has(w)));
+const overlap = (a, b) => [...a].filter((w) => b.has(w)).length;
+const similarity = (a, b) => overlap(a, b) / Math.max(1, Math.min(a.size, b.size));
+
+export async function discover() {
+  const errors = [];
+  const results = await Promise.all(
+    feeds.map(async ([outlet, segment, url]) => {
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const feed = await parser.parseString(await response.text());
+        return feed.items.slice(0, 100).flatMap((item) => {
+          if (!item.title || !item.link?.startsWith('https://') || !item.isoDate) return [];
+          const summary = (item.contentSnippet ?? '').slice(0, 420);
+          const byline = (item.creator ?? item.author ?? '')
+            .trim()
+            .toLowerCase()
+            .replace(/^by\s+/, '');
+          const credit = `${item.creator ?? item.author ?? ''} ${summary.slice(0, 100)}`;
+          const origin = /\b(Associated Press|AP)\b/.test(credit)
+            ? 'AP'
+            : /\bReuters\b/i.test(credit)
+              ? 'Reuters'
+              : outlet;
+          return [
+            {
+              outlet,
+              segment,
+              origin,
+              byline,
+              title: item.title.slice(0, 220),
+              summary,
+              url: item.link,
+              publishedAt: item.isoDate,
+            },
+          ];
+        });
+      } catch (e) {
+        errors.push(`${outlet}: ${e.message}`);
+        return [];
+      }
+    }),
+  );
+  return { articles: results.flat(), errors };
+}
+
+export function rank(articles, now = new Date()) {
+  const clusters = [];
+  const urls = new Set();
+  for (const article of articles) {
+    const age = now - Date.parse(article.publishedAt);
+    if (!(age >= 0 && age < 7 * day) || urls.has(article.url)) continue;
+    urls.add(article.url);
+    const tokens = words(article.title);
+    const context = words(`${article.title} ${article.summary}`);
+    const group = clusters.find((c) => {
+      const shared = overlap(c.anchor, tokens);
+      return shared >= 3 && (similarity(c.anchor, tokens) >= 0.42 || overlap(c.context, context) >= 6);
+    });
+    if (group) group.items.push(article);
+    else clusters.push({ anchor: tokens, context, items: [article] });
+  }
+  return clusters.map(({ items }) => assess(items, now)).sort((a, b) => b.score - a.score);
+}
+
+export function assess(items, now = new Date()) {
+  const articles = [];
+  for (const item of items) {
+    const copy = articles.find(
+      (a) =>
+        (item.byline && a.byline === item.byline) ||
+        a.title.toLowerCase() === item.title.toLowerCase() ||
+        (words(item.summary).size >= 12 &&
+          words(a.summary).size >= 12 &&
+          similarity(words(a.summary), words(item.summary)) > 0.85),
+    );
+    articles.push({ ...item, origin: copy?.origin ?? item.origin });
+  }
+  // A publisher with multiple feeds should not inflate the independent-origin count.
+  const unique = new Map();
+  for (const article of articles) {
+    const current = unique.get(article.outlet);
+    if (!current || current.publishedAt < article.publishedAt) unique.set(article.outlet, article);
+  }
+  return scoreCoverage([...unique.values()], now);
+}
+
+// Also used for editor-curated clusters enriched with independent web reporting.
+export function scoreCoverage(articles, now = new Date()) {
+  const count = (key) => new Set(articles.map((a) => a[key])).size;
+  const outlets = count('outlet'),
+    origins = count('origin'),
+    segments = count('segment');
+  const mainstream = new Set(
+    articles.filter((a) => ['national', 'broadcast', 'world'].includes(a.segment)).map((a) => a.outlet),
+  ).size;
+  const dates = articles.map((a) => Date.parse(a.publishedAt));
+  const latest = Math.max(...dates);
+  // Coverage proxy only: do not pretend we measured searches or audience size.
+  const score = Math.round(
+    Math.min(30, origins * 6) +
+      Math.min(25, mainstream * 6) +
+      Math.min(15, segments * 5) +
+      Math.min(15, outlets * 2) +
+      Math.min(10, ((latest - Math.min(...dates)) / day) * 5) +
+      5 * (1 - (now - latest) / (7 * day)),
+  );
+  const eligible = outlets >= 5 && origins >= 3 && mainstream >= 2 && segments >= 2 && score >= 70;
+  return { score, eligible, outlets, origins, segments, mainstream, articles };
+}
