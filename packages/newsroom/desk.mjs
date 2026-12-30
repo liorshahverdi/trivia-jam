@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { candidate, instructions } from './editor.mjs';
 import { assess } from './scout.mjs';
+import { distinctLeads } from './diversity.mjs';
+import { rateAudience, revisionPrompt } from './audience.mjs';
 import { draftSchema, previewSchema, ROLLING_LIMIT } from './schema.mjs';
 import { validateStaticCurrentEventQuestion } from '../tools/src/current-events-static.ts';
 
@@ -38,21 +40,10 @@ function draftProblem(value, cluster, now) {
   return check.valid ? null : check.reason;
 }
 
-const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Avoid redundant events, gossip and niche updates. Investigate promising three- and four-outlet leads too: search may find additional outlets. Fill capacity when enough suitable leads exist. Include neutral reporting on elections, government, diplomacy, sanctions and international conflicts. Exclude graphic violence, human tragedy, partisan arguments and speculation. Favor developments someone who skimmed the news would recognize. Pick up to capacity from leads. For each, issue a search query of 3 to 5 distinctive keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
+const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Select just ONE angle per event, including all reactions, aftermath, analysis and political responses. Balance domestic and international news with science, business, culture and technology. Avoid gossip and niche updates. Investigate promising three- and four-outlet leads too: search may find additional outlets. Fill capacity when enough suitable leads exist. Include neutral reporting on elections, government, diplomacy, sanctions and international conflicts. Exclude graphic violence, human tragedy, partisan arguments and speculation. Favor developments someone who skimmed the news would recognize. Pick up to capacity from leads. For each, issue a search query of 3 to 5 distinctive keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
 const research = `You are the reporting desk. Read the search results. Return only the zero-based indices of reports about the SAME specific development as the lead, with one report per outlet. Exclude unrelated events, speculation, conflicting facts, corrections superseding the story and syndicated duplicates. Identify the central change independently reported by multiple sources, not a side detail. The development field must be one short sentence (under 200 characters). Select two or three short phrases central to what changed that a quiz could ask for. Copy each phrase verbatim from the reports (a noun or name, NOT a full sentence). Include every qualifying independent outlet up to 16. Three are sufficient for a prominent story. Return {"sources":[0,1,2],"development":"what changed","answerPhrases":["exact phrase","another exact phrase"]} or reject.`;
 const chief = `As final editor, select a varied, news-first weekly edition. Verify question, answer AND explanation against the supporting excerpts. Reject anything unsupported, misleading, stale, insensitive or ambiguous. Require direct recall of the main development rather than jokes, nicknames, incidental numbers or background trivia. Keep humor in the reveal only when appropriate. Avoid duplicate events and heavy repetition of people. Prefer major US and international news over sports and entertainment. Return {"keep":[zero-based indices in priority order]} with at most ${ROLLING_LIMIT} entries. Keep every distinct suitable story; never pad. Reject incidental dates, minor technical details, and giveaways such as people mixed with objects. Empty is allowed.`;
-const audienceTask = `You are the audience editor of a public radio news quiz. Score EACH candidate on four independent criteria. Return ONLY four arrays of candidate IDs, listing only those passing each criterion: {"recognizable":[0],"central":[0],"fairOptions":[0],"corroborated":[0]}. Empty arrays are allowed.
-recognizable: Would a casual reader who followed this week's headlines recognize the development, and would the reveal trigger recognition?
-central: Does the ANSWER capture what made the story newsworthy? Reject committee names, technical minutiae, dates, attendance, nicknames, and other details that require reading the article rather than remembering the headline. Neutral political and non-graphic international developments are welcome. Reject sensitive or exploitative coverage of suffering.
-fairOptions: All four options must be plausible, distinct, parallel and similarly specific; exactly one defensible answer. Reject giveaways and overlapping options.
-corroborated: At least two cited independent passages must each establish the keyed answer. Accept plain-language equivalents only when they mean the same thing, never broader claims, changed details, or inferred intent.`;
 const index = z.number().int().nonnegative();
-const audienceVerdict = z.object({
-  recognizable: z.array(index),
-  central: z.array(index),
-  fairOptions: z.array(index),
-  corroborated: z.array(index),
-});
 const plan = z.object({
   assignments: z.array(z.object({ id: index, query: z.string().trim().min(2).max(120) })).max(20),
 });
@@ -131,9 +122,11 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
     pool.push({ ...item, coverage, score: refreshed.score });
     for (const a of item.coverage) seen.add(a.url);
   }
-  const leads = clusters
-    .filter((c) => c.outlets >= 3 && !c.articles.some((a) => seen.has(a.url)))
-    .slice(0, 40);
+  const leads = distinctLeads(
+    clusters.filter((c) => c.outlets >= 3 && !c.articles.some((a) => seen.has(a.url))),
+    pool.map((item) => item.coverage.map((a) => byUrl.get(a.url))),
+    trace,
+  );
   let calls = 0;
   const call = async (role, task, data) => {
     if (calls >= limit) throw new Error('Editorial budget exhausted');
@@ -153,13 +146,14 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
     const reason = String(result.reject).slice(0, 250);
     if (role === 'audience') {
       rejected.push({ story: role, reason });
-      return { recognizable: [], central: [], fairOptions: [], corroborated: [] };
+      return { scores: [] };
     }
     if (role !== 'assign' && role !== 'chief') throw new Error(reason);
     rejected.push({ story: role, reason });
     return role === 'assign' ? { assignments: [] } : { keep: [] };
   };
-  const capacity = Math.floor((limit - 3) / 3);
+  const reserve = limit >= 24 ? 5 : 0;
+  const capacity = Math.floor((limit - 3 - reserve) / 3);
   const assignments = leads.length
     ? plan.parse(
         await call('assign', assignment, {
@@ -233,6 +227,50 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
     }
   }
   if (!pool.length) return { pack: [], calls, trace, rejected };
+  const ratings = await rateAudience(pool, call, today, trace);
+  const rewrites = [];
+  for (const rating of ratings.filter((r) => r.revisable).sort((a, b) => b.total - a.total)) {
+    // Leave one batched re-score and the final editorial call. Never re-use the old key or evidence.
+    if (calls + 4 > limit || rewrites.length >= 3) break;
+    const original = pool[rating.id];
+    const cluster = assess(
+      original.coverage.map((a) => byUrl.get(a.url)),
+      now,
+    );
+    try {
+      const revised = await candidate(
+        cluster,
+        async (task, data) => {
+          if (data.draft) return call('verify', task, data);
+          const draft = await call('audience-rewrite', `${task} ${revisionPrompt(rating)}`, {
+            ...data,
+            previous: original.draft,
+          });
+          const problem = draftProblem(draft, cluster, now);
+          if (problem) throw new Error(problem);
+          return draft;
+        },
+        now,
+        original.draft.story,
+      );
+      rewrites.push({ id: rating.id, revised });
+    } catch (error) {
+      if (/^Model HTTP|^Local model|^Editorial budget|^fetch failed/.test(error.message)) throw error;
+      rating.issues.push(`rewrite: ${error.message.slice(0, 160)}`);
+    }
+  }
+  if (rewrites.length) {
+    const rescored = await rateAudience(
+      rewrites.map((r) => r.revised),
+      call,
+      today,
+      trace,
+    );
+    rewrites.forEach(({ id, revised }, i) => {
+      ratings[id] = rescored[i];
+      pool[id] = revised;
+    });
+  }
   const candidates = pool.map(({ draft, coverage, score }, id) => ({
     id,
     draft,
@@ -242,19 +280,8 @@ export async function runDesk({ clusters, articles, ask, limit, now = new Date()
       .slice(0, 4)
       .map((a) => excerpt(byUrl.get(a.url))),
   }));
-  const audience = candidates.map(({ id, draft }) => ({
-    id,
-    draft,
-    citations: pool[id].reviewEvidence.map(({ index, evidence }) => ({
-      outlet: pool[id].coverage[index].outlet,
-      evidence,
-    })),
-  }));
-  const verdict = audienceVerdict.parse(await call('audience', audienceTask, { today, audience }));
-  if (Object.values(verdict).some((ids) => ids.some((id) => !pool[id])))
-    throw new Error('Audience editor selected unknown candidate');
   const approved = candidates.filter(({ id, draft }) => {
-    const failed = Object.keys(verdict).filter((key) => !verdict[key].includes(id));
+    const failed = ratings[id].issues;
     if (failed.length) rejected.push({ story: draft.story, reason: `Audience: ${failed.join(', ')}` });
     return !failed.length;
   });

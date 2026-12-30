@@ -57,7 +57,7 @@ const responses = [
   },
   { keep: [0] },
 ];
-const approval = (ids) => ({ recognizable: ids, central: ids, fairOptions: ids, corroborated: ids });
+const approval = (ids) => ({ scores: ids.map((id) => [id, 3, 4, 2, true]) });
 const run = (answers, { ask = async () => answers.shift(), audience = approval, ...options } = {}) =>
   runDesk({
     clusters,
@@ -70,14 +70,79 @@ const run = (answers, { ask = async () => answers.shift(), audience = approval, 
 
 test('every audience criterion is mandatory even for previously accepted stories', async () => {
   const { pack } = await run([...responses]);
-  for (const key of Object.keys(approval([]))) {
-    const result = await run([{ keep: [0] }], {
-      prior: pack,
-      audience: (ids) => ({ ...approval(ids), [key]: [] }),
-    });
+  for (const [key, row] of [
+    ['recognizable', [0, 0, 4, 2, true]],
+    ['central', [0, 4, 1, 2, true]],
+    ['fairOptions', [0, 4, 4, 0, true]],
+    ['corroborated', [0, 4, 4, 2, false]],
+  ]) {
+    const result = await run([{ keep: [0] }], { prior: pack, audience: () => ({ scores: [row] }) });
     assert.equal(result.pack.length, 0);
     assert.match(result.rejected[0].reason, new RegExp(key));
   }
+});
+
+test('one event gets one assignment slot without excluding unrelated stories about the same place', async () => {
+  const leads = [
+    'Avalon approves landmark rail expansion',
+    'How Avalon rail expansion affects commuters',
+    'Avalon wins international chess tournament',
+  ].map((title, i) => ({
+    outlets: 4,
+    score: 82,
+    articles: articles.slice(0, 4).map((a) => ({ ...a, url: `${a.url}/${i}`, title, summary: '' })),
+  }));
+  const result = await run([], {
+    clusters: leads,
+    ask: async (_, data) => {
+      assert.deepEqual(
+        data.leads.map((l) => l.headlines[0]),
+        [leads[0].articles[0].title, leads[2].articles[0].title],
+      );
+      return { assignments: [] };
+    },
+  });
+  assert.equal(result.trace.find((t) => t.role === 'diversity').grouped, 1);
+});
+
+test('borderline candidate gets one rewrite, new blind solve and fresh scoring before chief', async () => {
+  for (const passed of [true, false]) {
+    let round = 0;
+    const revised = { ...draft, question: 'What new facility opened in the city center?' };
+    const result = await run([...responses.slice(0, 4), revised, responses[3], responses[4]], {
+      limit: 9,
+      audience: () => ({
+        scores: [[0, 3, ++round === 2 && passed ? 4 : 2, 1 + (round === 2 && passed ? 1 : 0), true]],
+      }),
+    });
+    assert.equal(round, 2);
+    assert.equal(result.trace.filter((t) => t.role === 'verify').length, 2);
+    assert.equal(result.pack.length, Number(passed));
+    if (passed) assert.equal(result.pack[0].draft.question, revised.question);
+    assert.ok(result.calls <= 9);
+  }
+});
+
+test('a rewritten question cannot inherit an earlier blind approval or exceed budget', async () => {
+  const borderline = () => ({ scores: [[0, 3, 2, 1, true]] });
+  const result = await run([...responses.slice(0, 4), draft, { ...responses[3], answer: 1 }], {
+    limit: 9,
+    audience: borderline,
+  });
+  assert.equal(result.pack.length, 0);
+  assert.match(result.rejected[0].reason, /disagrees/);
+  const tight = await run([...responses.slice(0, 4)], { limit: 8, audience: borderline });
+  assert.equal(tight.calls, 5);
+  assert.equal(tight.pack.length, 0);
+});
+
+test('a corroboration failure is not a writing retry', async () => {
+  const result = await run([...responses.slice(0, 4)], {
+    limit: 20,
+    audience: () => ({ scores: [[0, 4, 4, 2, false]] }),
+  });
+  assert.equal(result.calls, 5);
+  assert.equal(result.pack.length, 0);
 });
 
 test('equivalent wording requires two real supporting excerpts and audience confirmation', async () => {
