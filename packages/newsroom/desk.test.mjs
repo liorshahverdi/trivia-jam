@@ -130,6 +130,13 @@ test('one targeted rewrite is blind checked, budgeted and logged before chief se
   assert.match(tight.rejected[0].reason, /contains the correct answer/);
 });
 
+test('ongoing emergency evacuations cannot become a game even if an editor suggests them', async () => {
+  const unsafe = { ...draft, question: 'What opened during mandatory evacuations in the city?' };
+  const result = await run([...responses.slice(0, 2), unsafe]);
+  assert.equal(result.calls, 3);
+  assert.match(result.rejected[0].reason, /too grim/);
+});
+
 test('desk skips known stories and reserves the final editorial call', async () => {
   const { pack } = await run([...responses]);
   const next = await run([{ keep: [0] }], { prior: pack });

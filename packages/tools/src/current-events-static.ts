@@ -331,7 +331,7 @@ function hasUnderspecifiedReference(question: string): boolean {
 
 function hasUnsafeCurrentEventsSubject(text: string): boolean {
   const normalized = normalizeTextForSupport(text);
-  return /\b(war|battle|battles|conflict|conflicts|congo|rwanda|strike|strikes|missile|russia|ukraine|israel|iran|trump|death|deaths|dead|deadly|kill|kills|killed|shooting|crime|earthquake|earthquakes|heatwave|religion|bible|schools?|child marriage|sierra leone|rescuers|survivors|devastating|detention|immigrant|bankruptcy)\b/.test(normalized);
+  return /\b(war|battle|battles|conflict|conflicts|congo|rwanda|strike|strikes|missile|russia|ukraine|israel|iran|trump|death|deaths|dead|deadly|kill|kills|killed|shooting|crime|earthquake|earthquakes|evacuations?|wildfires?|heatwave|religion|bible|schools?|child marriage|sierra leone|rescuers|survivors|devastating|detention|immigrant|bankruptcy)\b/.test(normalized);
 }
 
 export function isSafeArticleForTrivia(article: NewsArticle): boolean {

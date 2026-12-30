@@ -32,7 +32,7 @@ function draftProblem(value, cluster, now) {
 }
 
 const assignment = `You are the assignment editor for a US weekly news quiz. Rank major widely retold developments, not interesting trivia. Prioritize US and world affairs, courts, public policy, the economy and science. Prefer stories affecting many people. Avoid redundant events, gossip and niche updates. Investigate promising three- and four-outlet leads too: search may find additional outlets. Fill capacity when enough suitable leads exist. Avoid violence, tragedies and volatile political disputes that fail the game safety filters. Pick up to capacity from leads. For each, issue a search query of 3 to 5 distinctive keywords for our rolling news index. Return {"assignments":[{"id":0,"query":"keywords"}]}. An empty list is fine.`;
-const research = `You are the reporting desk. Read the search results. Return only the zero-based indices of reports about the SAME specific development as the lead, with one report per outlet. Exclude unrelated events, speculation, conflicting facts, corrections superseding the story and syndicated duplicates. Identify the central change independently reported by multiple sources, not a side detail. Select two or three short phrases central to what changed that a quiz could ask for. Copy each phrase verbatim from the reports (a noun or name, NOT a full sentence). Return {"sources":[0,1,2,3,4],"development":"what changed","answerPhrases":["exact phrase","another exact phrase"]} or reject.`;
+const research = `You are the reporting desk. Read the search results. Return only the zero-based indices of reports about the SAME specific development as the lead, with one report per outlet. Exclude unrelated events, speculation, conflicting facts, corrections superseding the story and syndicated duplicates. Identify the central change independently reported by multiple sources, not a side detail. The development field must be one short sentence (under 200 characters). Select two or three short phrases central to what changed that a quiz could ask for. Copy each phrase verbatim from the reports (a noun or name, NOT a full sentence). Return {"sources":[0,1,2,3,4],"development":"what changed","answerPhrases":["exact phrase","another exact phrase"]} or reject.`;
 const chief = `As final editor, select a varied, news-first weekly edition. Verify question, answer AND explanation against the supporting excerpts. Reject anything unsupported, misleading, stale, insensitive or ambiguous. Require direct recall of the main development rather than jokes, nicknames, incidental numbers or background trivia. Keep humor in the reveal only when appropriate. Avoid duplicate events and heavy repetition of people. Prefer major US and international news over sports and entertainment. Return {"keep":[zero-based indices in priority order]} with at most 15 entries; never pad. Empty is allowed.`;
 const index = z.number().int().nonnegative();
 const plan = z.object({
@@ -40,7 +40,7 @@ const plan = z.object({
 });
 const evidence = z.object({
   sources: z.array(index).min(5).max(16),
-  development: z.string().trim().min(4).max(320),
+  development: z.string().trim().min(4).max(1000),
   answerPhrases: z.array(z.string().trim().min(2).max(100)).max(5).default([]),
 });
 const selection = z.object({ keep: z.array(index).max(15) });

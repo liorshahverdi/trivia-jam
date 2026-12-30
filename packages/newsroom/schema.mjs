@@ -59,7 +59,7 @@ export const previewSchema = z
     candidateSchema.safeExtend({
       approvedBy: z.literal(''),
       reviewEvidence: citations.optional(),
-      reviewNote: z.string().max(500).optional(),
+      reviewNote: z.string().max(1600).optional(),
     }),
   )
   .max(15)
